@@ -6,8 +6,8 @@ or real-provider latency. Never configure real provider keys on this host.
 
 ## Set up the benchmark host
 
-Follow the [RHEL requirements and AWS setup](../quickstarts/remote-gateway-pricetag/README.md#1-set-the-connection)
-and [copy the reviewed checkout](../quickstarts/remote-gateway-pricetag/README.md#2-copy-the-checkout).
+Follow the [RHEL requirements and AWS setup](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md#1-set-the-connection)
+and [copy the reviewed checkout](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md#2-copy-the-checkout).
 Choose a separate VM name such as `pricetag-perf` in the AWS commands. Then run
 over SSH, substituting that VM's public IP or DNS name:
 
@@ -19,7 +19,7 @@ sudo scripts/pricetag/install --mode mock --demo-fixture --hostname PERFORMANCE_
 This is a fresh installation, not an update command. It pulls the pinned
 MaaS, metering and Praxis images, configures the fixture and starts the
 Quadlet services. It needs no upstream provider credentials. For manual image
-preparation, follow [the image steps](../quickstarts/remote-gateway-pricetag/manual.md#1-prepare-rhel-and-images),
+preparation, follow [the image steps](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/manual.md#1-prepare-rhel-and-images),
 then prepare the mock configuration using the image variables from those steps:
 
 The manual image steps also provision `/root/maas-tls`. Pass that bundle to
@@ -184,7 +184,7 @@ This checks through service APIs that missing prices permit setup with a warning
 and that copying a source rate prices the billed upstream ID, not an unused
 alias. It creates unique, unrouted synthetic price records and retains them for
 audit; existing model rates, users and usage are unchanged.
-See [fallback rates](../quickstarts/remote-gateway-pricetag/pricing.md#missing-price-fallback).
+See [fallback rates](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/pricing.md#missing-price-fallback).
 
 ## USD quota probe
 

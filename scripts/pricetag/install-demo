@@ -43,7 +43,7 @@ def main():
     if args.plan:
         return
     if args.maas_tls_bundle is None:
-        parser.error('--maas-tls-bundle is required; see docs/quickstarts/remote-gateway-pricetag/manual.md#private-maas-https')
+        parser.error('--maas-tls-bundle is required; see docs/testing/pricetag-management-demo.md#install-on-a-fresh-benchmark-host')
     preflight('mock')
     validate_private_bundle(args.maas_tls_bundle)
     validate_maas_bundle(args.maas_tls_bundle, MAAS_HOST)

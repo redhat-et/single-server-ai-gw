@@ -2,8 +2,8 @@
 
 This is the **testing-to-real-provider** flow for an installed RHEL gateway.
 For a new deployment with real providers from the start, use the
-[one-node quickstart](../../quickstarts/remote-gateway-pricetag/README.md) or
-[gateway with remote services](../../quickstarts/remote-gateway-pricetag/full-deployment.md).
+[one-node quickstart](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md) or
+[gateway with remote services](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/full-deployment.md).
 The provider-management commands are the same in both layouts; remote SSO,
 observability and database settings do not change when a provider is replaced.
 
@@ -32,7 +32,7 @@ Model limits come from the repository's reviewed presets. The mock advertises an
 
 ## Install a replaceable mock deployment
 
-Use the [headless mock installation](../../quickstarts/remote-gateway-pricetag/headless.md#mock-installation). `--mode mock` selects these profiles by default; `--mock-profiles` can state that choice explicitly. It stores the same provider inputs used by real setup under `/root/pricetag-provider-inputs`, supplies synthetic credentials and starts the private mock service. Existing legacy deployments with only a `fixture` or `mock/fixture` model do not have these provider records; use a fresh installation for this conversion flow. `--demo-fixture` retains the separate legacy demo configuration.
+Use the [headless mock installation](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/headless.md#mock-installation). `--mode mock` selects these profiles by default; `--mock-profiles` can state that choice explicitly. It stores the same provider inputs used by real setup under `/root/pricetag-provider-inputs`, supplies synthetic credentials and starts the private mock service. Existing legacy deployments with only a `fixture` or `mock/fixture` model do not have these provider records; use a fresh installation for this conversion flow. `--demo-fixture` retains the separate legacy demo configuration.
 
 The local Podman gateway fixture also accepts `gateway-sso.py start --mock-profiles` with its three reviewed images. That fixture runs in a shared test pod and is **not** a supported host-management deployment: do not run the root/systemd provider helper against your workstation or add real credentials to its shared database/network fixture. Use the RHEL host-managed benchmark installation for this conversion flow; it does not apply to the disposable single-pod test fixture. The host replacement commands below are for the installed RHEL gateway.
 
@@ -50,7 +50,7 @@ Discover a real external provider's models without changing the deployment:
 sudo python3 scripts/pricetag/providers external --api both --list-models
 ```
 
-Enter reviewed HTTPS endpoint(s) and the key at the hidden prompt. Discovery lists IDs; it does not supply authoritative prices or limits. See [provider management](../../quickstarts/remote-gateway-pricetag/providers.md) for model selection, protocol headers, pricing and client refresh.
+Enter reviewed HTTPS endpoint(s) and the key at the hidden prompt. Discovery lists IDs; it does not supply authoritative prices or limits. See [provider management](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/providers.md) for model selection, protocol headers, pricing and client refresh.
 
 ## Convert one profile to a real provider
 
@@ -130,8 +130,8 @@ sudo python3 scripts/pricetag/providers list
 ```
 
 Check the effective rates in PriceTag before inference; retained prices may be
-test overrides. Use [pricing management](../../quickstarts/remote-gateway-pricetag/providers.md)
-to review model limits and prices. Refresh the [client configuration](../../quickstarts/remote-gateway-pricetag/clients.md)
+test overrides. Use [pricing management](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/providers.md)
+to review model limits and prices. Refresh the [client configuration](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/clients.md)
 after model changes, make one intentional small authenticated request, and verify
 its model and usage in PriceTag. Gateway readiness alone does not prove that the
 upstream accepts inference with the supplied key.

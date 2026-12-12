@@ -3,7 +3,7 @@
 Coordinate a gateway, a Keycloak issuer and an observability host using the
 existing RHEL installers. This testing path uses mock inference, a private CA
 and explicit SSH host trust. It does not provision infrastructure or qualify
-public access. The [gateway quickstart](../../quickstarts/remote-gateway-pricetag/README.md)
+public access. The [gateway quickstart](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md)
 remains the production installation entry point.
 
 ## Prepare the hosts and trust
@@ -67,7 +67,7 @@ PY
 
 For a reviewed fork, change `source_repository` to its public GitHub
 `enmaas-mini.git` URL. The selected SHA must be published there. For external
-databases, first follow [external PostgreSQL](../../quickstarts/remote-gateway-pricetag/external-database.md)
+databases, first follow [external PostgreSQL](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/external-database.md)
 to place the protected URL and CA files on the gateway, then set
 `external_database` to `true`. This coordinator does not create databases.
 
@@ -97,7 +97,7 @@ different credentials.
 
 The pinned metering source is
 [2281e1a](https://github.com/Ladas/pricetag-metering/commit/2281e1a84bfc3b998e7db36bc01bae88130bfcdd),
-matching the [OIDC guide](../../quickstarts/remote-gateway-pricetag/external-auth.md).
+matching the [OIDC guide](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/external-auth.md).
 The coordinator supplies this exact revision explicitly rather than relying on
 future installer defaults.
 

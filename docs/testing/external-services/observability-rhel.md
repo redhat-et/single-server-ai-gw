@@ -51,7 +51,7 @@ file mode `0600`:
 | Gateway | `/root/enmaas-gateway-tls/{telemetry-server-ca.pem,telemetry-client.pem,telemetry-client.key}` |
 
 Copy the reviewed repository to both hosts using the
-[quickstart checkout procedure](../../quickstarts/remote-gateway-pricetag/README.md#2-copy-the-checkout).
+[quickstart checkout procedure](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md#2-copy-the-checkout).
 Install the gateway separately before attaching telemetry. Set the IP/CIDR
 variables below explicitly in each SSH shell; workstation exports do not carry
 over automatically.

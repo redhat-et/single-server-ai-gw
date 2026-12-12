@@ -17,7 +17,7 @@ The pinned personal account UI identifies an impersonated user in its header,
 but has no impersonation banner or return-to-administrator control. This release
 uses the visible **Logout** and administrator sign-in path to leave that view;
 the browser suite exercises it. Restoring a direct return control requires a
-new upstream image. See the [scoped-view walkthrough](../quickstarts/remote-gateway-pricetag/demo.md#3-inspect-a-users-view-through-impersonation).
+new upstream image. See the [scoped-view walkthrough](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/demo.md#3-inspect-a-users-view-through-impersonation).
 
 MaaS is likewise not built here: the installer pins the published
 `quay.io/redhat-et/enmaas-api` image from the
@@ -29,7 +29,7 @@ The pinned PriceTag revision includes the security hardening from
 [pricetag-metering PR #170](https://github.com/redhat-et/pricetag-metering/pull/170)
 and rejects unverified private HTTP MaaS validation. Deployments therefore
 configure the verified HTTPS listener with `--maas-tls-bundle`; see
-[private MaaS HTTPS](../quickstarts/remote-gateway-pricetag/manual.md#private-maas-https).
+[private MaaS HTTPS](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/manual.md#private-maas-https).
 The retired Ladas-fork build (`ce9c6c51`) has no `MAAS_API_CA_FILE` support and
 is rejected when selected explicitly.
 

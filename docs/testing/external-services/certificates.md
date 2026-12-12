@@ -46,7 +46,7 @@ certificate. Existing IP SANs remain. For example, add
 choosing a name you control. Wildcards, URLs and unvalidated SAN strings are refused.
 
 This creates certificate material only: it does not create DNS records, change
-issuer URLs or configure private resolution. For the optional hostname issuer flow, follow [private issuer resolution](../../quickstarts/remote-gateway-pricetag/external-auth.md#browser-sign-in-with-oidc). Do not switch clients
+issuer URLs or configure private resolution. For the optional hostname issuer flow, follow [private issuer resolution](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/external-auth.md#browser-sign-in-with-oidc). Do not switch clients
 until the issuer, callbacks and private backchannels have been configured and
 tested together. Three-host RHEL qualification remains pending. An added DNS SAN does not make a private CA
 publicly trusted. Existing bundles are never overwritten.

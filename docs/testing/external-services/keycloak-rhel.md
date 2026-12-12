@@ -40,7 +40,7 @@ scp -i "$SSH_KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
 ```
 
 Copy the reviewed repository commit to that host using the
-[quickstart checkout procedure](../../quickstarts/remote-gateway-pricetag/README.md#2-copy-the-checkout),
+[quickstart checkout procedure](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md#2-copy-the-checkout),
 with `RHEL_HOST` set to this issuer. Do not run the gateway installer on it.
 
 ## Prepare and install on RHEL

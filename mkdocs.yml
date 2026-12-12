@@ -46,73 +46,21 @@ theme:
 
 nav:
   - Home: README.md
-  - Start here:
-      - Introduction: docs/README.md
-      - Architecture overview: docs/quickstarts/architecture-walkthrough/README.md
-      - EnMaaS vs Mini (production-readiness): docs/architecture/enmaas-vs-mini-production-readiness.md
-      - EnMaaS Mini flow visualizer: docs/architecture/enmaas-mini-flow.html
-  - Deployment:
-      - Deployment methods: docs/deployment-methods.md
-      - Common gateway configuration:
-          - Overview: docs/quickstarts/common/README.md
-          - Harness configuration: docs/quickstarts/common/harness-configuration.md
-          - Provider setup: docs/quickstarts/common/providers.md
-          - Token quota reference: docs/quickstarts/common/token-quotas.md
-      - All-in-one gateway:
-          - Overview: docs/quickstarts/all-in-one/README.md
-          - In-memory deployment: docs/quickstarts/all-in-one/in-memory.md
-          - Valkey deployment: docs/quickstarts/all-in-one/valkey.md
-          - Switchyard deployment: docs/quickstarts/all-in-one/switchyard.md
-          - Create a user login: docs/quickstarts/all-in-one/accounts.md
-          - User setup and usage: docs/quickstarts/all-in-one/users.md
-      - Remote HTTPS/JWT gateway:
-          - Overview: docs/quickstarts/remote-gateway/README.md
-          - Install: docs/quickstarts/remote-gateway/install.md
-          - User setup: docs/quickstarts/remote-gateway/users.md
-      - Optional vLLM inference:
-          - Mutable RHEL deployment: docs/quickstarts/common/vllm.md
-          - Bootc image deployment: bootc/VLLM.md
-      - Remote gateway with PriceTag:
-          - Guided installation: docs/quickstarts/remote-gateway-pricetag/README.md
-          - Deployment choices: docs/quickstarts/remote-gateway-pricetag/deployment-options.md
-          - External services: docs/quickstarts/remote-gateway-pricetag/full-deployment.md
-          - Non-interactive installation: docs/quickstarts/remote-gateway-pricetag/headless.md
-          - OIDC and supplied TLS: docs/quickstarts/remote-gateway-pricetag/external-auth.md
-          - Workload sizing: docs/quickstarts/remote-gateway-pricetag/sizing.md
-          - Mock-to-real provider replacement: docs/testing/external-services/providers.md
-          - Test users and identity lifecycle: docs/testing/external-services/keycloak-users.md
-          - External-service topology: docs/testing/external-services/topology.md
-          - Test certificate bundles: docs/testing/external-services/certificates.md
-          - Deployment security acceptance: docs/testing/external-services/security-acceptance.md
-          - Architecture and OpenShift comparison: docs/quickstarts/remote-gateway-pricetag/architecture.md
-          - Manual installation: docs/quickstarts/remote-gateway-pricetag/manual.md
-          - External PostgreSQL databases: docs/quickstarts/remote-gateway-pricetag/external-database.md
-          - Providers and models: docs/quickstarts/remote-gateway-pricetag/providers.md
-          - Users, keys and budgets: docs/quickstarts/remote-gateway-pricetag/users.md
-          - OpenCode CLI and desktop: docs/quickstarts/remote-gateway-pricetag/clients.md
-          - Model prices and discounts: docs/quickstarts/remote-gateway-pricetag/pricing.md
-          - UI demo walkthrough: docs/quickstarts/remote-gateway-pricetag/demo.md
-          - Management CLI and API: docs/quickstarts/remote-gateway-pricetag/management-api.md
-          - Image options: docs/quickstarts/remote-gateway-pricetag/images.md
-          - Pilot limits and qualification: docs/testing/pricetag.md
-          - AWS deployment runbook: docs/testing/aws-pricetag.md
-          - Performance procedure: docs/testing/pricetag-perf.md
-  - Examples:
-      - Overview: docs/examples/README.md
-      - Praxis token quotas: docs/examples/praxis-quotas/README.md
-  - Development:
-      - Documentation site: docs/development/documentation-site.md
-      - MaaS and PriceTag image publication: docs/development/pricetag-images.md
-      - Go MaaS API qualification: docs/development/maas-api.md
-      - PriceTag gateway routing: docs/development/pricetag-routing.md
-      - EnMaaS-opps image and configuration parity: docs/development/enmaas-opps-parity.md
-      - Image to repository correlation: docs/development/image-repo-correlation.md
+  - Repository documentation map: docs/README.md
   - Testing:
       - Testing guide: docs/testing/README.md
-      - Mock provider tests: docs/testing/mocked-provider.md
       - AWS VM runbook: docs/testing/aws.md
       - AWS operations: docs/testing/aws-operations.md
+      - AWS PriceTag runbook: docs/testing/aws-pricetag.md
+      - Mock provider tests: docs/testing/mocked-provider.md
+      - PriceTag qualification: docs/testing/pricetag.md
+      - PriceTag performance: docs/testing/pricetag-perf.md
       - Keycloak test host: docs/testing/external-services/keycloak-rhel.md
+      - Test users and identity lifecycle: docs/testing/external-services/keycloak-users.md
+      - External-service topology: docs/testing/external-services/topology.md
+      - Test certificate bundles: docs/testing/external-services/certificates.md
+      - Mock-to-real provider replacement: docs/testing/external-services/providers.md
+      - Deployment security acceptance: docs/testing/external-services/security-acceptance.md
       - Observability test host: docs/testing/external-services/observability-rhel.md
       - Operational monitoring: docs/testing/external-services/monitoring.md
       - Three-host test installation: docs/testing/external-services/three-host-install.md
@@ -131,12 +79,18 @@ nav:
       - Deployment DNS: docs/testing/external-services/dns.md
       - External RDS: docs/testing/external-services/rds.md
       - Private peer network: docs/testing/external-services/network.md
+  - Development:
+      - Documentation site: docs/development/documentation-site.md
+      - MaaS and PriceTag image publication: docs/development/pricetag-images.md
+      - Go MaaS API qualification: docs/development/maas-api.md
+      - PriceTag gateway routing: docs/development/pricetag-routing.md
+      - EnMaaS-opps parity: docs/development/enmaas-opps-parity.md
+      - Image to repository correlation: docs/development/image-repo-correlation.md
+      - Image refresh automation: docs/development/image-refresh.md
+      - Bootc image deployment: bootc/VLLM.md
 
 extra_css:
   - assets/stylesheets/redhat.css
-
-not_in_nav: |
-  bootc/README.md
 
 markdown_extensions:
   - admonition

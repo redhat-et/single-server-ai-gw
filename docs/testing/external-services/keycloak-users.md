@@ -112,7 +112,7 @@ sudo python3 tests/external-services/import-population.py \
   --state /root/enmaas-population-import --yes
 ```
 
-The helper uses [PriceTag's private partner-user API](../../quickstarts/remote-gateway-pricetag/external-auth.md#register-an-issuer-identity)
+The helper uses [PriceTag's private partner-user API](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/external-auth.md#register-an-issuer-identity)
 through loopback, preserving the exact issuer UUID. It does not write SQL or match
 users by email. The import state is bound to the entire export; another export
 requires a separate reviewed state directory.
@@ -177,7 +177,7 @@ sudo python3 tests/external-services/import-population.py \
   --state /root/enmaas-population-import --revoke-all-keys --yes
 ```
 
-The helper uses the [management API](../../quickstarts/remote-gateway-pricetag/management-api.md#count-or-revoke-all-keys-for-a-user).
+The helper uses the [management API](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/management-api.md#count-or-revoke-all-keys-for-a-user).
 It requires confirmed retirement receipts, checks each issuer UUID and retained
 login against the inactive management identity, and verifies zero active keys
 after revocation. Repeated runs check the result without replaying completed writes.
@@ -218,7 +218,7 @@ Repeat setup verifies the saved key, finite expiry and budget without issuing
 another key. Changed mappings, elevated roles, expired/missing/changed keys,
 preexisting unrecorded overrides and uncertain writes stop for reconciliation.
 This is initialization, not a general key-rotation or budget-edit command. Use
-[management operations](../../quickstarts/remote-gateway-pricetag/management-api.md)
+[management operations](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/management-api.md)
 for intentional later changes.
 
 The local runtime test confirms two imported identities, budget readback, finite

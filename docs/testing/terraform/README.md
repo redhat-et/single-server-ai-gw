@@ -66,8 +66,8 @@ occurs. Root disks are encrypted and instances require IMDSv2.
 ## 3. Install services
 
 Infrastructure is now ready. Continue with the official
-[one-node quickstart](../../quickstarts/remote-gateway-pricetag/README.md) for
-`single`, or [external-service installation](../../quickstarts/remote-gateway-pricetag/full-deployment.md)
+[one-node quickstart](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md) for
+`single`, or [external-service installation](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/full-deployment.md)
 for `full`. For the full mock testing flow, use the
 [three-host coordinator](../external-services/three-host-install.md) from the same
 reviewed checkout. `services-config` converts Terraform inventory into its inputs;

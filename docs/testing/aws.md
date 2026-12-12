@@ -344,7 +344,7 @@ aws_test_deploy all-in-one-cloud "${ALL_IN_ONE_CLOUD_VM[@]}" \
 
 Uses HTTPS/JWT to reach external providers; no model download or GPU.
 For the PriceTag dashboard/metering deployment and its larger disk preset,
-follow [AWS remote gateway with PriceTag](../quickstarts/remote-gateway-pricetag/README.md).
+follow [AWS remote gateway with PriceTag](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md).
 
 ```console
 REMOTE_GATEWAY_CLOUD_VM=(configs/aws/no-vllm.json --scenario remote-gateway "${REMOTE_GATEWAY_ACCESS[@]}")
@@ -395,7 +395,7 @@ printf 'Private vLLM endpoint: %s\n' "${VLLM_ENDPOINT:-unknown}"
 The endpoint command prints the tagged instance's private IPv4 address as
 `VllmEndpoint`. It refuses ambiguous matches and rejects any vLLM security
 group with public IPv4/IPv6 ingress on port 8000. Configure the dedicated VM
-with [the vLLM administration guide](../quickstarts/common/vllm.md), using
+with [the vLLM administration guide](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/common/vllm.md), using
 `--remote` and the printed private IP. Configure the gateway with
 `--vllm-endpoint "$VLLM_ENDPOINT"`.
 
@@ -512,7 +512,7 @@ ssh -o IdentitiesOnly=yes -o ForwardAgent=no -i "$SSH_KEY" "praxis-user@${RHEL_H
   || printf 'User login failed; check account creation and SSH access.\n'
 ```
 
-Follow [user setup](../quickstarts/all-in-one/users.md#2-install-the-approved-harnesses)
+Follow [user setup](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/all-in-one/users.md#2-install-the-approved-harnesses)
 to install the pinned CLIs in that account. Model requests will work after the
 administrator completes service setup below. Exit back to your workstation
 before running the test runner; keep `RHEL_HOST` as the administrator login.
@@ -521,13 +521,13 @@ before running the test runner; keep `RHEL_HOST` as the administrator login.
 
 For **manual installation on a fresh VM**, follow the official guides in order:
 
-1. Administrator: [install Qwen and Praxis](../quickstarts/common/vllm.md), choosing
+1. Administrator: [install Qwen and Praxis](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/common/vllm.md), choosing
    the intended inference topology and a Valkey gateway for persistent quotas.
-2. Administrator: [configure providers and the unified model catalog](../quickstarts/common/providers.md).
+2. Administrator: [configure providers and the unified model catalog](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/common/providers.md).
    Cloud credentials are optional; begin with Qwen alone.
-3. Ordinary user: [generate native configurations and launch harnesses](../quickstarts/all-in-one/users.md).
+3. Ordinary user: [generate native configurations and launch harnesses](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/all-in-one/users.md).
    The account above is already created. Remote clients instead use
-   [HTTPS/JWT client setup](../quickstarts/remote-gateway/users.md); unified catalogs
+   [HTTPS/JWT client setup](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway/users.md); unified catalogs
    currently support the all-in-one gateway only.
 4. Test model selection, switching, and quotas with the gateway suites.
    The Responses history adapter is an explicit experiment in that guide.
@@ -536,8 +536,8 @@ For **automated installation and regression tests**, choose:
 
 - **CPU/GPU vLLM variants:** run the gateway and vLLM test suites after installation.
 - **External providers only:** on the fresh VM follow the
-  [all-in-one installation](../quickstarts/all-in-one/in-memory.md) or
-  [remote-gateway installation](../quickstarts/remote-gateway/install.md).
+  [all-in-one installation](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/all-in-one/in-memory.md) or
+  [remote-gateway installation](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway/install.md).
   These guides configure provider credentials without installing vLLM.
   The mock runner can also use this hardware, but its real-Qwen transition
   requires a CPU/GPU inference preset.

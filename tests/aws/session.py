@@ -613,16 +613,6 @@ aws_test_ssh() { return 1; }
                 parent = re.sub(r"\bbash -c '.*?^'\s*$", "bash -c CHILD_SCRIPT", parent, flags=re.M | re.S)
                 self.assertNotRegex(parent, r"\bexit\s+[0-9]|\$\{[^}]*:\?|set -[a-zA-Z]*[eu]", str(path))
 
-    def test_bad_remote_user_url_keeps_terminal_open_and_clears_credentials(self):
-        document = (ROOT / "docs/quickstarts/remote-gateway/users.md").read_text()
-        blocks = re.findall(r"^```console\n(.*?)^```", document, re.M | re.S)
-        validation = next(block for block in blocks if block.startswith('PRAXIS_URL="${PRAXIS_URL%/}"'))
-        code = "set -eu\nPRAXIS_URL=http://invalid PRAXIS_CALLER_JWT=dummy PRAXIS_CA=''\n"
-        output = self.run_shell(shutil.which("bash"), code + validation + """
-printf 'URL:%s\\nJWT:%s\\nSHELL_ALIVE\\n' "${PRAXIS_URL:-}" "${PRAXIS_CALLER_JWT:-}"
-""")
-        self.assertIn("URL:\nJWT:\n", output)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,7 @@
 # Create a RHEL gateway test VM on AWS
 
 This is an optional test-host example for the
-[remote gateway quickstart](../quickstarts/remote-gateway-pricetag/README.md).
+[remote gateway quickstart](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md).
 Requires AWS CLI, `jq`, Python 3 and SSH on your workstation.
 
 Run on an AWS administrator workstation from a reviewed checkout of
@@ -62,7 +62,7 @@ printf 'export RHEL_HOST=%q\nexport SSH_KEY=%q\nexport GATEWAY_HOST=%q\nexport R
 printf 'cd "$REPO"\n'
 ```
 
-Continue at [copy the checkout](../quickstarts/remote-gateway-pricetag/README.md#2-copy-the-checkout).
+Continue at [copy the checkout](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md#2-copy-the-checkout).
 The destination terminal does not need AWS administrator credentials for SSH,
 installation or OpenCode. If the SSH key is encrypted, unlock it there with
 `ssh-add "$SSH_KEY"` when needed.

@@ -750,9 +750,9 @@ def _install_host(args, helper, prepared, bundle_state=None):
     if catalog_capable:
         print('PriceTag catalog credential: /root/pricetag-admin/catalog-secret')
     if not args.sample_users:
-        print('Create an inference user next: docs/quickstarts/remote-gateway-pricetag/users.md')
+        print('Create an inference user next: https://redhat-et.github.io/enmaas-docs/quickstarts/remote-gateway-pricetag/users/')
     print('\nNext: open the dashboard, then connect OpenCode (quickstart steps 4–6).')
-    print('Guide: docs/quickstarts/remote-gateway-pricetag/README.md')
+    print('Guide: https://redhat-et.github.io/enmaas-docs/quickstarts/remote-gateway-pricetag/')
     if args.mode == 'mock' and not args.mock_profiles:
         print('Benchmark: sudo python3 scripts/pricetag/benchmark')
 

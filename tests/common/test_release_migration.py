@@ -50,18 +50,22 @@ assert 'prepare' not in sys.modules
         self.assertEqual(image.split('@')[0], 'quay.io/redhat-et/pricetag-metering')
         self.assertRegex(installer.METERING_COMMIT, r'^[0-9a-f]{40}$')
         self.assertRegex(image, r'@sha256:[0-9a-f]{64}$')
-        self.assertIn(image, (ROOT / 'docs/quickstarts/remote-gateway-pricetag/manual.md').read_text())
+        # The pin is recorded in the retained development notes; the user guide
+        # that also lists it is published from redhat-et/enmaas-docs.
+        metering_digest = image.split('@sha256:')[1]
+        self.assertIn(metering_digest[:8],
+                      (ROOT / 'docs/development/image-repo-correlation.md').read_text())
         # No publisher, no build and no registry credentials may remain here.
         serialized = json.dumps(job)
         for forbidden in ('QUAY_TOKEN', 'QUAY_USERNAME', 'podman push', 'build-metering',
                           'secure-single-server-pricetag-metering'):
             self.assertNotIn(forbidden, serialized)
         self.assertNotIn('environment', job)
-        # The external MaaS image must still be a digest pin documented in the
-        # manual and exercised by the workflow's component test.
+        # The external MaaS image must still be a digest pin recorded in the
+        # retained development notes and exercised by the workflow's component test.
         self.assertRegex(installer.PUBLISHED_MAAS_IMAGE, r'@sha256:[0-9a-f]{64}$')
-        self.assertIn(installer.PUBLISHED_MAAS_IMAGE,
-                      (ROOT / 'docs/quickstarts/remote-gateway-pricetag/manual.md').read_text())
+        self.assertIn(installer.PUBLISHED_MAAS_IMAGE.split('@sha256:')[1][:8],
+                      (ROOT / 'docs/development/maas-api.md').read_text())
         self.assertNotIn('MAAS_IMAGE', job.get('env', {}))
         test_step = next(step for step in job['steps'] if 'component-images.py' in str(step))
         # CI reads the installer's immutable pins without importing it, so

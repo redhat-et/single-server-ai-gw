@@ -25,10 +25,10 @@ sudo scripts/pricetag/install --hostname "$GATEWAY_HOST" \
 This revision includes the auth/TLS hardening from
 [pricetag-metering PR #170](https://github.com/redhat-et/pricetag-metering/pull/170)
 and refuses unverified private HTTP MaaS validation, so `--maas-tls-bundle` is
-required. See [private MaaS HTTPS](../quickstarts/remote-gateway-pricetag/manual.md#private-maas-https).
+required. See [private MaaS HTTPS](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/manual.md#private-maas-https).
 
 Keep TCP 8443 restricted to the testing IPs. Existing deployments are refused.
-For already-built images, use [image overrides](../quickstarts/remote-gateway-pricetag/images.md)
+For already-built images, use [image overrides](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/images.md)
 or `scripts/pricetag/install-demo --help`. The local-image demo also requires
 `--maas-tls-bundle /root/maas-tls-bundle`, provisioned as above; it validates
 the bundle before changing the host. Database and key-management ports stay
@@ -59,7 +59,7 @@ Perform live user/team, key, budget and pricing changes in the UI. Prepare provi
 Fixture generation and automated assertions may use APIs. Do not use terminal
 management as a substitute for a missing demo UI.
 
-Follow the [browser walkthrough](../quickstarts/remote-gateway-pricetag/demo.md)
+Follow the [browser walkthrough](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/demo.md)
 before running the quota test below. The quota test retains a 10B-token
 synthetic event that distorts aggregate usage and savings charts. Use a
 separate host if you need to keep the presentation dashboard available.

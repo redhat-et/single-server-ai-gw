@@ -6,8 +6,8 @@ and replace the mock providers when the deployment is ready for real traffic.
 
 | Layout | Installation after Terraform | Testing |
 | --- | --- | --- |
-| `single` | [One-node gateway quickstart](../../quickstarts/remote-gateway-pricetag/README.md) | [One-node performance procedure](../pricetag-perf.md) |
-| `full` | [Gateway with external services](../../quickstarts/remote-gateway-pricetag/full-deployment.md), using the three-host coordinator below | Remote Keycloak and observability, followed by the mock benchmark |
+| `single` | [One-node gateway quickstart](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md) | [One-node performance procedure](../pricetag-perf.md) |
+| `full` | [Gateway with external services](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/full-deployment.md), using the three-host coordinator below | Remote Keycloak and observability, followed by the mock benchmark |
 
 The commands below cover `full`. Run them from one clean, reviewed checkout on
 your workstation. Its exact commit must be published in the configured source
@@ -60,7 +60,7 @@ performance-procedure link before the interactive real-provider install step.
 
 ## 2. Continue with the official installation guide
 
-Open [Gateway with external identity and observability](../../quickstarts/remote-gateway-pricetag/full-deployment.md).
+Open [Gateway with external identity and observability](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/full-deployment.md).
 Its **Test the complete layout** path uses the coordinator to install the same
 gateway installer plus the testing Keycloak and observability services. The
 coordinator invokes the gateway installer headlessly in mock mode. Do not also
@@ -168,9 +168,9 @@ the fresh installer. Replacing one profile leaves the other unchanged.
 
 Continue with the official management docs:
 
-- [Providers and models](../../quickstarts/remote-gateway-pricetag/providers.md): inspect routes, select models and refresh the catalog.
-- [Pricing](../../quickstarts/remote-gateway-pricetag/pricing.md): verify effective rates and discounts.
-- [Users and keys](../../quickstarts/remote-gateway-pricetag/users.md) and [OpenCode](../../quickstarts/remote-gateway-pricetag/clients.md): issue/select a user key and refresh client configuration.
+- [Providers and models](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/providers.md): inspect routes, select models and refresh the catalog.
+- [Pricing](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/pricing.md): verify effective rates and discounts.
+- [Users and keys](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/users.md) and [OpenCode](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/clients.md): issue/select a user key and refresh client configuration.
 
 Users, budgets, SSO, telemetry and usage history remain. Mock history is retained
 and must not be presented as real spending. The mock-only benchmark rejects real

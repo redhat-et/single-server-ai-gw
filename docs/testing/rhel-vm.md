@@ -105,7 +105,7 @@ git rev-parse HEAD
 ```
 
 For unpushed changes, use the bundle-transfer step of the [in-memory
-quickstart](../quickstarts/all-in-one/in-memory.md) instead, and record the local revision
+quickstart](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/all-in-one/in-memory.md) instead, and record the local revision
 plus the uncommitted diff. In that case use `~/secure-single-server-deploy`
 as the working directory below.
 
@@ -134,7 +134,7 @@ secrets only when testing provider protocols, streaming, tools, accounting,
 and coding harnesses.
 
 For the **remote gateway** guest, follow [private-CA preparation and external
-TLS/JWT tests](remote-gateway.md) and the [remote installer](../quickstarts/remote-gateway/install.md).
+TLS/JWT tests](remote-gateway.md) and the [remote installer](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway/install.md).
 Run the harnesses on your Mac, not in the gateway's service account. No Fedora
 override is used on RHEL.
 
@@ -159,7 +159,7 @@ sudo scripts/common/verify --host
 ```
 
 Create two ordinary VM accounts and test the [user
-workflow](../quickstarts/all-in-one/users.md) from each. Both accounts should reach the
+workflow](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/all-in-one/users.md) from each. Both accounts should reach the
 loopback inference ports. Neither should be able to read `/etc/praxis`, enter
 `/var/lib/praxis-svc`, inspect the service account Podman store, or control
 its systemd user services.

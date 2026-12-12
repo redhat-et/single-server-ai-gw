@@ -21,7 +21,7 @@ printf 'TLS certificate: %s\nTLS key: %s\nNew issuer directory: %s\nPublic test 
   "$LAB_DIR/issuer" "$LAB_DIR/tls/ca.pem"
 ```
 
-Follow the [remote installation](../quickstarts/remote-gateway/install.md).
+Follow the [remote installation](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway/install.md).
 Use the printed paths at its prompts. Only the server TLS key/certificate
 and JWT **public** key go to the server. Keep `ca-key.pem` and the JWT private
 key on the workstation. The helper refuses overwrites.
@@ -93,7 +93,7 @@ CONTAINER_ENGINE=podman python3 tests/remote-gateway/image.py --valkey
 
 ## 4. Harness and persistence checks
 
-Issue separate JWTs for two test users. Follow [remote user setup](../quickstarts/remote-gateway/users.md),
+Issue separate JWTs for two test users. Follow [remote user setup](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway/users.md),
 using the test CA's public `ca.pem` and the HTTPS URL. Run the three harnesses
 with memory, then uninstall that profile and repeat with Valkey. Use the
 the [testing checklist](README.md), including quota exhaustion,
