@@ -106,6 +106,9 @@ def main():
     check('ordinary user cannot read dashboard policies',
           request(browser, '/api/v1/admin/dashboard-policies')[0] == 403)
 
+    # The standalone inventory is empty until #111. With both lists empty this
+    # comparison establishes nothing, not even username pinning; it only
+    # exercises the pinning once keys exist for both users.
     def key_ids(path):
         status, data = request(browser, path)
         rows = data.get('data') if isinstance(data, dict) else None
