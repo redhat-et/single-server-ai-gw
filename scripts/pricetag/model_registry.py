@@ -16,6 +16,8 @@ from pathlib import Path
 import pwd
 import re
 import secrets
+import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -157,6 +159,15 @@ def model_entry(item):
         provider=provider(item), apis=['openai'])
 
 
+def registry_clusters(item):
+    name = provider(item) + '-openai'
+    authority = urlsplit(item['endpoint']).netloc
+    return ({'name': name, 'endpoints': [authority if ':' in authority else authority + ':80'],
+             'http': {'authority': authority, 'application_provider': name}},
+            {'name': name, 'env_var': 'REGISTRY_' + provider(item)[9:].upper() + '_API_KEY',
+             'header': 'Authorization', 'header_prefix': 'Bearer '})
+
+
 def one(filters, kind):
     selected = [f for f in filters if f['filter'] == kind]
     if len(selected) != 1:
@@ -209,11 +220,10 @@ def patch_gateway(current, previous, selected, base_models):
         fs.insert(fs.index(routing) + 1, {'filter': 'json_body', 'on_invalid': 'reject',
             'request_replace': [{'pointer': '/model', 'value': selected['model']}],
             'conditions': [{'when': {'methods': ['POST'], 'headers': {'X-Gateway-Model': selected['id']}}}]})
-        authority = urlsplit(selected['endpoint']).netloc
-        lb['clusters'].append({'name': name, 'endpoints': [authority if ':' in authority else authority + ':80'],
-                              'http': {'authority': authority, 'application_provider': name}})
-        credentials['clusters'].append({'name': name, 'env_var': 'REGISTRY_' + provider(selected)[9:].upper() + '_API_KEY',
-                                         'header': 'Authorization', 'header_prefix': 'Bearer '})
+        backend, credential = registry_clusters(selected)
+        lb['clusters'].append(backend)
+        credentials['clusters'].append(credential)
+
     for chain_name in ('openai', 'edge'):
         catalogs = [f for f in chains[chain_name]['filters'] if f['filter'] == 'static_response'
                     and f.get('status') == 200 and any(c.get('when', {}).get('path') == '/v1/models' for c in f.get('conditions', []))]
@@ -334,7 +344,9 @@ def commit_files(changes, activate, relabel=lambda paths: None, gid=0, recovery=
                 atomic_write(path, entry[0], entry[1])
             else:
                 path.unlink(missing_ok=True)
-        relabel(changes)
+        surviving = [path for path in changes if path.exists()]
+        if surviving:
+            relabel(surviving)
         try:
             rollback_prepare()
             activate()
@@ -379,7 +391,9 @@ def recover_transaction(manifest, helpers, prices):
             atomic_write(path, (manifest.parent / record['backup']).read_bytes(), info)
         else:
             path.unlink(missing_ok=True)
-    helpers.relabel(paths)
+    surviving = [path for path in paths if path.exists()]
+    if surviving:
+        helpers.relabel(surviving)
     if journal.get('metadata', {}).get('restore_price'):
         prices('PUT', 'prices', journal['metadata']['restore_price'])
     helpers.activate_gateway()
@@ -530,15 +544,100 @@ class Registry:
                          after_rollback=lambda manifest, journal: cleanup_candidate(manifest, journal, self.helpers))
 
 
-def make_server(address, registry, token):
+def ensure_tls(directory):
+    """Create a separate, root-private registry identity; preserve it on reinstall."""
+    certificate, key = directory / 'tls.pem', directory / 'tls-key.pem'
+    if certificate.exists() != key.exists():
+        raise ValueError('incomplete registry TLS identity; restore the certificate/key pair')
+    if not certificate.exists():
+        with tempfile.TemporaryDirectory(prefix='.tls-', dir=str(directory)) as temporary:
+            temporary = Path(temporary)
+            subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:3072', '-nodes',
+                '-keyout', str(temporary / 'key.pem'), '-out', str(temporary / 'cert.pem'),
+                '-days', '365', '-subj', '/CN=localhost',
+                '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
+                '-addext', 'basicConstraints=critical,CA:TRUE',
+                '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign',
+                '-addext', 'extendedKeyUsage=serverAuth'], check=True, capture_output=True)
+            for path, data in ((key, (temporary / 'key.pem').read_bytes()),
+                               (certificate, (temporary / 'cert.pem').read_bytes())):
+                atomic_write(path, data, SimpleNamespace(st_mode=0o600, st_uid=0, st_gid=0))
+    # Also validate retained files rather than silently replacing an unsafe pair.
+    return server_tls_context(directory)
+
+
+def server_tls_context(directory):
+    certificate, key = directory / 'tls.pem', directory / 'tls-key.pem'
+    read_private(certificate)
+    read_private(key)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(str(certificate), str(key))
+    return context
+
+
+def client_tls_context():
+    certificate = DEPLOY / 'registry/tls.pem'
+    read_private(certificate)
+    # Trust only this installation's registry certificate, not a process that
+    # happens to own its unprivileged loopback port or a system-trusted issuer.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cafile=str(certificate))
+    return context
+
+
+def make_server(address, registry, token, tls_context=None):
     class Handler(BaseHTTPRequestHandler):
         server_version = 'ModelRegistry'
         timeout = REQUEST_TIMEOUT
+
+        def setup(self):
+            super().setup()
+            self._read_lock = threading.Lock()
+            self._read_complete = False
+            self._read_expired = False
+            self._deadline = time.monotonic() + REQUEST_TIMEOUT
+            self._read_timer = threading.Timer(REQUEST_TIMEOUT, self.expire_read)
+            self._read_timer.daemon = True
+            self._read_timer.start()
+
+        def expire_read(self):
+            with self._read_lock:
+                if self._read_complete:
+                    return
+                self._read_expired = True
+                try:
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+        def finish_read(self):
+            with self._read_lock:
+                if self._read_complete:
+                    return
+                if self._read_expired or time.monotonic() >= self._deadline:
+                    raise TimeoutError('request read deadline exceeded')
+                self._read_complete = True
+                self._read_timer.cancel()
+
+        def handle(self):
+            try:
+                super().handle()
+            except (ssl.SSLError, OSError):
+                self.close_connection = True
+
+        def finish(self):
+            self._read_timer.cancel()
+            try:
+                super().finish()
+            except OSError:
+                pass
 
         def log_message(self, *args):
             pass  # Paths and headers can contain operator mistakes; never log credentials.
 
         def respond(self, status, value, content_type='application/json'):
+            self.finish_read()
             data = json.dumps(value).encode() if content_type == 'application/json' else value
             self.send_response(status)
             self.send_header('Content-Type', content_type)
@@ -554,7 +653,7 @@ def make_server(address, registry, token):
             hosts = {'127.0.0.1:' + str(self.server.server_port), 'localhost:' + str(self.server.server_port)}
             host = self.headers.get('Host')
             if (len(self.headers.get_all('Host', [])) != 1 or host not in hosts
-                    or (self.headers.get('Origin') is not None and self.headers['Origin'] != 'http://' + host)):
+                    or (self.headers.get('Origin') is not None and self.headers['Origin'] != self.server.origin_scheme + '://' + host)):
                 return self.respond(403, {'error': 'invalid Host or Origin'})
             if '?' in self.path or '#' in self.path:
                 return self.respond(400, {'error': 'query strings are not accepted'})
@@ -567,6 +666,7 @@ def make_server(address, registry, token):
                 return self.respond(401, {'error': 'operator bearer token required'})
             if self.path == '/api/v1/models':
                 if self.command == 'GET':
+                    self.finish_read()
                     return self.respond(200, {'models': registry.list()})
                 if self.command == 'POST':
                     if self.headers.get_content_type() != 'application/json':
@@ -584,20 +684,23 @@ def make_server(address, registry, token):
                             obj[k] = v
                         return obj
                     value = json.loads(self.rfile.read(length), object_pairs_hook=unique)
+                    self.finish_read()
                     return self.respond(200, {'status': 'registered', 'model': registry.register(value)})
             prefix = '/api/v1/models/'
             if self.command == 'DELETE' and self.path.startswith(prefix):
                 ident = unquote(self.path[len(prefix):], errors='strict')
                 if not re.fullmatch(ID, ident):
                     raise ValueError('invalid model id')
+                self.finish_read()
                 registry.remove(ident)
                 return self.respond(200, {'status': 'removed', 'id': ident})
             return self.respond(404, {'error': 'route not available'})
 
         def handle_request(self):
-            self.connection.settimeout(30)
             try:
                 self.dispatch()
+            except (TimeoutError, BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
             except KeyError:
                 self.respond(404, {'error': 'model not registered'})
             except (ValueError, UnicodeError) as error:
@@ -610,6 +713,18 @@ def make_server(address, registry, token):
         # excess accepted sockets before creating a thread rather than queueing
         # unbounded workers behind a semaphore.
         request_queue_size = MAX_CONNECTIONS
+        origin_scheme = 'https' if tls_context else 'http'
+
+        def get_request(self):
+            connection, address = super().get_request()
+            if tls_context:
+                try:
+                    connection = tls_context.wrap_socket(connection, server_side=True,
+                                                         do_handshake_on_connect=False)
+                except Exception:
+                    connection.close()
+                    raise
+            return connection, address
 
         def __init__(self, *args):
             self.connection_slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
@@ -638,9 +753,11 @@ def wait_ready(token, timeout=30):
     """systemd Type=simple startup is asynchronous; require the authenticated API."""
     deadline = time.monotonic() + timeout
     host, port = REGISTRY_ADDRESS
-    request = urllib.request.Request('http://' + host + ':' + str(port) + '/api/v1/models',
+    context = client_tls_context()
+    request = urllib.request.Request('https://' + host + ':' + str(port) + '/api/v1/models',
                                      headers={'Authorization': 'Bearer ' + token})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(),
+                                         urllib.request.HTTPSHandler(context=context))
     while time.monotonic() < deadline:
         try:
             remaining = max(0.001, deadline - time.monotonic())
@@ -676,6 +793,7 @@ def install(config_path):
         with os.fdopen(fd, 'w') as stream:
             stream.write(secrets.token_urlsafe(48) + '\n')
     token = read_private(token_path)
+    ensure_tls(directory)
     unit = SYSTEMD_UNITS / 'model-registry.service'
     unit.write_text('[Unit]\nDescription=Local operator model registry\nAfter=network.target\n\n[Service]\n'
                     'Type=simple\nUser=root\nUMask=0077\nExecStart=/usr/bin/python3 ' + str(Path(__file__).resolve()) +
@@ -685,7 +803,8 @@ def install(config_path):
     subprocess.run(['systemctl', 'enable', 'model-registry.service'], check=True)
     subprocess.run(['systemctl', 'restart', 'model-registry.service'], check=True)
     wait_ready(token)
-    print('Local operator registry: http://127.0.0.1:18088/; token file: ' + str(token_path))
+    print('Local operator registry: https://127.0.0.1:18088/; trust certificate: ' +
+          str(directory / 'tls.pem') + '; token file: ' + str(token_path))
 
 
 def main():
@@ -724,7 +843,8 @@ def main():
         token = read_private(directory / 'operator-token')
         if not re.fullmatch(r'[A-Za-z0-9_-]{32,200}', token):
             raise ValueError('invalid operator token file')
-        make_server(REGISTRY_ADDRESS, Registry(config), token).serve_forever()
+        make_server(REGISTRY_ADDRESS, Registry(config), token,
+                    tls_context=server_tls_context(directory)).serve_forever()
 
 
 if __name__ == '__main__':

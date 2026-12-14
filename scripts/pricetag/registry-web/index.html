@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Operator model registry</title><link rel="stylesheet" href="/registry.css"><script src="/registry.js" defer></script></head>
-<body><main><h1>Operator model registry</h1><p>Local standalone gateway administration. Use an SSH tunnel to this listener.</p>
+<body><main><h1>Operator model registry</h1><p>Local standalone gateway administration. Use an SSH tunnel to this HTTPS listener and verify its registry certificate.</p>
 <form id="auth"><label>Operator bearer token <input id="token" type="password" autocomplete="off" required></label><button>Connect</button><button type="button" id="disconnect">Disconnect</button></form>
 <p id="status" role="status"></p><section><h2>Registered models</h2><button id="refresh" type="button">Refresh</button><div id="models"></div></section>
 <section><h2>Register or update a model</h2><form id="definition">

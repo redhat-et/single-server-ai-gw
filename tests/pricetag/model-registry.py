@@ -47,6 +47,185 @@ class RegistryTests(unittest.TestCase):
         (self.root / 'key').chmod(0o600)
         self.gateway = json.loads((ROOT / 'tests/pricetag/fixtures/registry-gateway.json').read_text())
 
+    def test_first_registration_rollback_relabels_only_surviving_files(self):
+        store = self.make_store()
+        relabeled, activations = [], []
+        def relabel(paths):
+            paths = list(paths)
+            self.assertTrue(all(path.exists() for path in paths))
+            relabeled.append(paths)
+        def activate():
+            activations.append(1)
+            if len(activations) == 1:
+                raise RuntimeError('injected first activation failure')
+        store.helpers.relabel, store.helpers.activate_gateway = relabel, activate
+        with self.assertRaisesRegex(RuntimeError, 'first activation'):
+            store.change(DEFINITION['id'], DEFINITION, 'synthetic-key')
+        self.assertEqual(len(activations), 2)
+        self.assertFalse((self.root / 'registry/models.json').exists())
+        self.assertEqual(store.list(), [])
+        self.assertEqual(registry.pending_transactions(self.root / 'registry/transactions'), [])
+        self.assertEqual(self.secrets, {'existing'})
+
+    def test_first_registration_recovery_relabels_only_surviving_files(self):
+        store = self.make_store()
+        def relabel(paths):
+            self.assertTrue(all(path.exists() for path in paths))
+        def unavailable(): raise RuntimeError('activation unavailable')
+        store.helpers.relabel, store.helpers.activate_gateway = relabel, unavailable
+        with self.assertRaises(RuntimeError):
+            store.change(DEFINITION['id'], DEFINITION, 'synthetic-key')
+        pending = registry.pending_transactions(self.root / 'registry/transactions')
+        self.assertEqual(len(pending), 1)
+        activations = []
+        store.helpers.activate_gateway = lambda: activations.append(1)
+        registry.recover_transaction(pending[0], store.helpers, store.prices)
+        self.assertEqual(activations, [1])
+        self.assertFalse((self.root / 'registry/models.json').exists())
+        self.assertEqual(store.list(), [])
+        self.assertEqual(registry.pending_transactions(self.root / 'registry/transactions'), [])
+        self.assertEqual(self.secrets, {'existing'})
+
+    def tls_identity(self, directory):
+        directory.mkdir(parents=True, exist_ok=True)
+        with patch.object(registry, 'read_private', side_effect=lambda p: Path(p).read_text().strip()), \
+             patch.object(registry.os, 'fchown'):
+            return registry.ensure_tls(directory)
+
+    def test_tls_identity_is_private_preserved_and_fails_closed_on_partial_pair(self):
+        directory = self.root / 'registry'
+        self.tls_identity(directory)
+        paths = [directory / name for name in ('tls.pem', 'tls-key.pem')]
+        before = {p: p.read_bytes() for p in paths}
+        self.assertTrue(all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in paths))
+        with patch.object(registry, 'read_private', side_effect=lambda p: Path(p).read_text().strip()), \
+             patch.object(registry.subprocess, 'run', side_effect=AssertionError('identity must be preserved')):
+            registry.ensure_tls(directory)
+        self.assertEqual(before, {p: p.read_bytes() for p in paths})
+        paths[0].unlink()
+        with self.assertRaisesRegex(ValueError, 'incomplete'):
+            registry.ensure_tls(directory)
+        self.assertEqual(before[paths[1]], paths[1].read_bytes())
+
+    def test_readiness_authenticates_the_tls_server_before_sending_bearer(self):
+        trusted = self.root / 'trusted/registry'
+        rogue = self.root / 'rogue/registry'
+        trusted_context, rogue_context = self.tls_identity(trusted), self.tls_identity(rogue)
+        class Store:
+            calls = 0
+            def list(self): self.calls += 1; return []
+        for context, succeeds in ((rogue_context, False), (trusted_context, True)):
+            store = Store()
+            server = registry.make_server(('127.0.0.1', 0), store, 'synthetic-operator', tls_context=context)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                with patch.object(registry, 'DEPLOY', trusted.parent), \
+                     patch.object(registry, 'read_private', side_effect=lambda p: Path(p).read_text().strip()), \
+                     patch.object(registry, 'REGISTRY_ADDRESS', server.server_address):
+                    if succeeds:
+                        registry.wait_ready('synthetic-operator', timeout=2)
+                        self.assertGreater(store.calls, 0)
+                    else:
+                        with self.assertRaises(ValueError):
+                            registry.wait_ready('synthetic-operator', timeout=.15)
+                        self.assertEqual(store.calls, 0, 'untrusted listener must never receive an HTTP bearer')
+            finally:
+                server.shutdown(); server.server_close()
+
+    def test_readiness_does_not_send_bearer_to_plaintext_impersonator(self):
+        import socketserver
+        captured = []
+        class Capture(socketserver.BaseRequestHandler):
+            def handle(self):
+                captured.append(self.request.recv(4096))
+                self.request.sendall(b'HTTP/1.0 200 OK\r\n\r\n{"models":[]}')
+        server = socketserver.TCPServer(('127.0.0.1', 0), Capture)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with patch.object(registry, 'REGISTRY_ADDRESS', server.server_address), \
+                 patch.object(registry, 'client_tls_context', return_value=registry.ssl.SSLContext(registry.ssl.PROTOCOL_TLS_CLIENT)):
+                with self.assertRaises(ValueError): registry.wait_ready('synthetic-secret-bearer', timeout=.15)
+            self.assertTrue(captured)
+            self.assertNotIn(b'synthetic-secret-bearer', b''.join(captured))
+        finally:
+            server.shutdown(); server.server_close()
+
+    def test_absolute_deadline_releases_slots_despite_trickled_headers(self):
+        class Store:
+            def list(self): return []
+        with patch.object(registry, 'REQUEST_TIMEOUT', .15), patch.object(registry, 'MAX_CONNECTIONS', 2):
+            server = registry.make_server(('127.0.0.1', 0), Store(), 'test-token')
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            clients = [socket.create_connection(server.server_address, timeout=1) for _ in range(2)]
+            try:
+                for client in clients: client.sendall(b'GET /api/v1/models HTTP/1.1\r\nHost: ')
+                until = time.monotonic() + .35
+                while time.monotonic() < until:
+                    for client in clients:
+                        try: client.sendall(b' ')
+                        except OSError: pass
+                    time.sleep(.02)
+                connection = http.client.HTTPConnection(*server.server_address, timeout=1)
+                connection.request('GET', '/api/v1/models', headers={'Authorization':'Bearer test-token'})
+                self.assertEqual(connection.getresponse().status, 200)
+                connection.close()
+            finally:
+                for client in clients: client.close()
+                server.shutdown(); server.server_close()
+
+    def test_tls_handshakes_are_bounded_without_blocking_accept(self):
+        context = self.tls_identity(self.root / 'registry')
+        client_context = registry.ssl.create_default_context(cafile=str(self.root / 'registry/tls.pem'))
+        class Store:
+            def list(self): return []
+        with patch.object(registry, 'REQUEST_TIMEOUT', .15), patch.object(registry, 'MAX_CONNECTIONS', 2):
+            server = registry.make_server(('127.0.0.1', 0), Store(), 'test-token', tls_context=context)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            idle = socket.create_connection(server.server_address, timeout=1)
+            try:
+                connection = http.client.HTTPSConnection(*server.server_address, context=client_context, timeout=1)
+                connection.request('GET', '/api/v1/models', headers={'Authorization':'Bearer test-token'})
+                self.assertEqual(connection.getresponse().status, 200)
+                connection.close()
+                time.sleep(.25)
+                idle.settimeout(1)
+                self.assertEqual(idle.recv(1), b'')
+            finally:
+                idle.close(); server.shutdown(); server.server_close()
+
+    def test_absolute_body_deadline_prevents_mutation_after_trickle(self):
+        class Store:
+            calls = 0
+            def register(self, value): self.calls += 1; return value
+        store = Store()
+        with patch.object(registry, 'REQUEST_TIMEOUT', .1):
+            server = registry.make_server(('127.0.0.1', 0), store, 'test-token')
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                with socket.create_connection(server.server_address, timeout=1) as client:
+                    client.sendall(('POST /api/v1/models HTTP/1.1\r\nHost: 127.0.0.1:' + str(server.server_port) +
+                        '\r\nAuthorization: Bearer test-token\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{').encode())
+                    time.sleep(.2)
+                    try: client.sendall(b'}')
+                    except OSError: pass
+                self.assertEqual(store.calls, 0)
+            finally:
+                server.shutdown(); server.server_close()
+
+    def test_completed_request_does_not_time_out_a_valid_mutation(self):
+        class Store:
+            def register(self, value): time.sleep(.2); return value
+        with patch.object(registry, 'REQUEST_TIMEOUT', .1):
+            server = registry.make_server(('127.0.0.1', 0), Store(), 'test-token')
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                connection = http.client.HTTPConnection(*server.server_address, timeout=1)
+                connection.request('POST', '/api/v1/models', '{}', {'Authorization':'Bearer test-token','Content-Type':'application/json'})
+                self.assertEqual(connection.getresponse().status, 200)
+                connection.close()
+            finally:
+                server.shutdown(); server.server_close()
+
     def test_strict_definitions_and_private_literal_origins(self):
         self.assertEqual(registry.validate_definition(DEFINITION, self.config), DEFINITION)
         bad = [dict(endpoint=x) for x in ('http://example.test:8000', 'http://127.0.0.1',
@@ -557,7 +736,8 @@ class RegistryTests(unittest.TestCase):
             lists = 0
             def list(self): self.lists += 1; return []
         store = Store()
-        server = registry.make_server(('127.0.0.1', 0), store, token)
+        context = self.tls_identity(self.root / 'registry')
+        server = registry.make_server(('127.0.0.1', 0), store, token, tls_context=context)
         self.addCleanup(server.server_close)
         started, directory_events = [], []
         sync = registry.sync_directory
@@ -593,7 +773,9 @@ class RegistryTests(unittest.TestCase):
         address = server.server_address
         server.server_close()
         started = time.monotonic()
-        with patch.object(registry, 'REGISTRY_ADDRESS', address, create=True), self.assertRaises(ValueError) as error:
+        with patch.object(registry, 'REGISTRY_ADDRESS', address, create=True), \
+             patch.object(registry, 'client_tls_context', return_value=registry.ssl.SSLContext(registry.ssl.PROTOCOL_TLS_CLIENT)), \
+             self.assertRaises(ValueError) as error:
             registry.wait_ready('private-test-token', timeout=0.1)
         self.assertLess(time.monotonic() - started, 1)
         self.assertNotIn('private-test-token', str(error.exception))

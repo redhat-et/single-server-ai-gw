@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 STATE = Path('/root/pricetag-provider-inputs')
 DEPLOY = Path('/etc/praxis-pricetag')
 USER_UNITS = Path('/etc/containers/systemd/users')
+GATEWAY_LOCK = Path('/run/lock/praxis-gateway.lock')
 DEBUG = False
 ALLOW_UNVERIFIED_MODELS = False
 CATALOG_AUTH = 'native'
@@ -396,7 +397,7 @@ def refresh_model_files(settings, name="pricetag"):
     """Rebuild native routes while retaining the deployed authentication boundary."""
     import yaml
     from provider_config import render
-    from unified_config import validate
+    from unified_config import active, validate
     sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
     from gateway import render as gateway
     from maas_transport import VALIDATE_PATH, origin, prepared_tls
@@ -407,15 +408,51 @@ def refresh_model_files(settings, name="pricetag"):
         raise ValueError('Unknown prepared Praxis family')
     render_options = {'maas_validate_url': origin(secure) + VALIDATE_PATH,
                       'body_authoritative': praxis_body_authoritative(family)}
+    from model_registry import FIELDS, model_entry, patch_gateway, registry_clusters
     old_models = validate(json.loads((DEPLOY / 'models.json').read_text()))
-    models = validate([m for m in old_models if m['provider'] != name] + settings['models'])
+    registry_path = DEPLOY / 'registry/models.json'
+    managed = json.loads(registry_path.read_text()) if registry_path.exists() else []
+    if (not isinstance(managed, list) or any(not isinstance(m, dict) or set(m) != FIELDS for m in managed)
+            or len({m['id'] for m in managed}) != len(managed)):
+        raise ValueError('Invalid registry state; review before refreshing models')
+    native_models = old_models.copy()
+    current = json.loads((DEPLOY / 'gateway/gateway.json').read_text())
+    native_current = copy.deepcopy(current)
+    # Remove only verified registry-owned entries before comparing native
+    # settings. Replay the same overlay after regenerating provider routes.
+    for item in managed:
+        native_current = patch_gateway(native_current, item, None, native_models)
+        native_models = [m for m in native_models if m['id'] != item['id']]
+    models = validate([m for m in native_models if m['provider'] != name] + settings['models'])
+    if any(m['id'] == item['id'] or m['model'] == item['model']
+           for m in models for item in managed):
+        raise ValueError('Refreshed provider conflicts with a registry-owned model')
     if any(m['provider'] != name for m in settings['models']):
         raise ValueError('Refresh only accepts models owned by the selected provider')
     providers = json.loads((STATE / 'providers.json').read_text())
-    current = json.loads((DEPLOY / 'gateway/gateway.json').read_text())
+    def native_gateway(config, definitions):
+        if not managed or active(definitions, config, 'openai'):
+            return gateway(config, definitions, **render_options)
+        # If private models are the only OpenAI routes, retain the canonical
+        # admission/filter scaffold while stripping the managed overlay. The
+        # empty native renderer otherwise omits filters needed for replay.
+        seed = managed[0]
+        scaffold = copy.deepcopy(config)
+        chain = next(c for c in scaffold['filter_chains'] if c['name'] == 'openai')
+        for kind, cluster in zip(('load_balancer', 'credential_injection'), registry_clusters(seed)):
+            filters = [f for f in chain['filters'] if f['filter'] == kind]
+            if len(filters) > 1:
+                raise ValueError('Ambiguous registry scaffold filters')
+            if not filters:
+                filters = [{'filter': kind, 'clusters': []}]
+                chain['filters'].extend(filters)
+            filters[0]['clusters'].append(cluster)
+        seeded = definitions + [model_entry(seed)]
+        return patch_gateway(gateway(scaffold, seeded, **render_options), seed, None, seeded)
+
     # Refuse to overwrite native-chain edits made outside the provider helper.
-    expected = {c['name']: c for c in gateway(providers, old_models, **render_options)['filter_chains']}
-    for chain in current['filter_chains']:
+    expected = {c['name']: c for c in native_gateway(providers, native_models)['filter_chains']}
+    for chain in native_current['filter_chains']:
         if chain['name'] in ('openai', 'anthropic') and chain != expected[chain['name']]:
             raise ValueError('Native gateway settings differ from saved inputs; review them before refreshing models')
     fresh = render(yaml.safe_load((ROOT / 'configs/all-in-one/shared-gateway.yaml').read_text()),
@@ -436,8 +473,8 @@ def refresh_model_files(settings, name="pricetag"):
                 chain['filters'].append({'filter': kind, 'clusters': additions})
     if 'anthropic' in settings['urls']:
         messages_auth(providers, settings.get('messages_auth', 'x-api-key'), name=name)
-    generated = {c['name']: c for c in gateway(providers, models, **render_options)['filter_chains']}
-    updated = copy.deepcopy(current)
+    generated = {c['name']: c for c in native_gateway(providers, models)['filter_chains']}
+    updated = copy.deepcopy(native_current)
     for index, chain in enumerate(updated['filter_chains']):
         if chain['name'] in ('openai', 'anthropic'):
             updated['filter_chains'][index] = generated[chain['name']]
@@ -450,6 +487,10 @@ def refresh_model_files(settings, name="pricetag"):
             if len(entries) != 1 or len(replacements) != 1:
                 raise ValueError('Expected one public gateway catalog')
             entries[0]['body'] = replacements[0]['body']
+    for item in managed:
+        updated = patch_gateway(updated, None, item, models)
+        models.append(model_entry(item))
+    models = validate(models)
     previous = json.loads((DEPLOY / 'price-sources.json').read_text())
     prices = {m['id']: previous.get(m['id'], m['model']) for m in models}
     old_ids, new_ids = {m['id'] for m in old_models}, {m['id'] for m in models}
@@ -669,6 +710,21 @@ def add_provider(name, urls=None, replace=False, check_auth=False, check_inferen
 
 
 def save_provider(name, settings, key, replace=False, refresh=False):
+    # Plan and activate against one locked snapshot, shared with the registry.
+    # Computing replacement files before taking this lock could replay stale
+    # routes over a concurrent registration or bypass a recovery guard.
+    if replace and (DEPLOY / 'bootstrap.done').is_file():
+        from model_registry import pending_transactions
+        fd = os.open(GATEWAY_LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if pending_transactions(DEPLOY / 'registry/transactions'):
+                raise ValueError('Pending registry transaction requires recovery before provider replacement')
+            return _save_provider(name, settings, key, replace, refresh)
+    return _save_provider(name, settings, key, replace, refresh)
+
+
+def _save_provider(name, settings, key, replace=False, refresh=False):
     """Persist reviewed metadata and deliver the key only through Podman stdin."""
     STATE.mkdir(mode=0o700, exist_ok=True)
     destination = STATE / ('provider-' + name + '.json')

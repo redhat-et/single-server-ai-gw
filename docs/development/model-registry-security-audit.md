@@ -2,8 +2,7 @@
 
 Reviewed on 2026-12-14 against registry implementation
 `aeda46e3cbd09bac10ab3b3c5d5c0926237148e8`, with base/merge base
-`ef48c9b83dce8ab82357ed85de532b86788aeab3`. This records two **open** findings;
-adding this report does not remediate them. The feature remains a draft candidate.
+`ef48c9b83dce8ab82357ed85de532b86788aeab3`. The original audit reproduced two findings. The follow-up implementation in this PR remediates them as described below; the feature remains a draft candidate. Historical deployment evidence applies to the original revision until it is upgraded.
 
 The evaluated deployment used a RHEL gateway baseline of
 `6bd24a6f4852f393cd07e19d49ef79ac30f66fb2`, the published Praxis/MaaS/PriceTag
@@ -12,13 +11,13 @@ Hashes of deployed registry code, provider helpers, management client and UI
 assets matched the reviewed source. Infrastructure identifiers, credentials and
 raw deployment artifacts are retained privately.
 
-## Findings
+## Original findings on the audited revision
 
 ### M1 — Medium: loopback service impersonation can disclose the operator bearer
 
-Locations: [`wait_ready`](../../scripts/pricetag/model_registry.py#L637),
-[installation](../../scripts/pricetag/model_registry.py#L679), and
-[browser bearer submission](../../scripts/pricetag/registry-web/registry.js#L8).
+Locations: [`wait_ready`](https://github.com/redhat-et/single-server-ai-gw/blob/aeda46e3cbd09bac10ab3b3c5d5c0926237148e8/scripts/pricetag/model_registry.py#L637),
+[installation](https://github.com/redhat-et/single-server-ai-gw/blob/aeda46e3cbd09bac10ab3b3c5d5c0926237148e8/scripts/pricetag/model_registry.py#L679), and
+[browser bearer submission](https://github.com/redhat-et/single-server-ai-gw/blob/aeda46e3cbd09bac10ab3b3c5d5c0926237148e8/scripts/pricetag/registry-web/registry.js#L8).
 
 An unprivileged process on the gateway can bind the predictable, unprivileged
 TCP port 18088 before the genuine service starts or during a restart gap.
@@ -51,8 +50,8 @@ local processes as operators, record that trust decision explicitly.
 
 ### L1 — Low: slow unauthenticated headers can exhaust management request slots
 
-Locations: [handler timeout](../../scripts/pricetag/model_registry.py#L533) and
-[connection admission](../../scripts/pricetag/model_registry.py#L608).
+Locations: [handler timeout](https://github.com/redhat-et/single-server-ai-gw/blob/aeda46e3cbd09bac10ab3b3c5d5c0926237148e8/scripts/pricetag/model_registry.py#L533) and
+[connection admission](https://github.com/redhat-et/single-server-ai-gw/blob/aeda46e3cbd09bac10ab3b3c5d5c0926237148e8/scripts/pricetag/model_registry.py#L608).
 
 The 30-second socket timeout measures idle reads rather than an absolute
 request-header deadline. Header parsing precedes authentication. A client that
@@ -90,9 +89,18 @@ above succeeded in isolation. The live operator and management listeners were
 loopback-only; the operator port was not publicly reachable. Final health and
 registration reads confirmed the gateway remained healthy and Qwen registered.
 
+## Remediation in this PR
+
+- **M1:** Production registry serving and readiness now use HTTPS. Installation creates an independent root-private TLS identity for `localhost` and `127.0.0.1`, retained on reinstall. The key is not shared with the rootless gateway service. Readiness trusts only the installation-specific certificate and verifies identity before sending the operator bearer. Browser and CLI access must also verify that certificate, obtained through trusted SSH; neither plaintext access nor a generic certificate bypass is part of the supported workflow. An incomplete identity fails closed instead of silently replacing a key.
+- **L1:** An absolute read deadline covers TLS negotiation, request lines, headers and request bodies, in addition to idle timeout and the connection cap. TLS handshakes run inside admitted workers, so one incomplete handshake cannot block the accept loop. The deadline ends after a complete validated request and before configuration mutation, preventing it from aborting a legitimate activation.
+- **First-registration recovery:** Both automatic rollback and explicit recovery relabel only surviving files. A newly created registry state file can be deleted during restoration without making `restorecon` stop recovery before gateway restart or candidate-secret cleanup.
+- **Provider refresh:** Refresh verifies/removes the registry-owned overlay, regenerates native provider routes, then reapplies the managed definitions. It retains private routes, credential references, catalogs and price mappings while continuing to reject unrelated native-chain edits and provider/registry ownership conflicts. Active provider replacement plans and activates under the same gateway lock as registry mutations and honors pending registry recovery guards.
+
+Regression coverage includes first-registration rollback and recovery with strict missing-file relabel checks; refresh with multiple private models on external/legacy profiles and both prepared MaaS transport profiles, including private-only OpenAI routes after refresh; wrong-certificate and plaintext impersonators receiving no HTTP bearer; preserved private identity; trickled headers/bodies; bounded TLS handshakes; and a completed mutation that outlasts the read deadline. Validation passed 38 registry tests, 47 provider tests, the full 28-check offline suite with OpenSSL 3, and isolated RHEL/Python 3.9 runs. RHEL probes with the actual 30-second/16-slot settings admitted a legitimate HTTPS request after 32 seconds of trickled TLS headers; a UID65534 impersonator received a ClientHello but no synthetic bearer. A seven-check isolated Chrome HTTPS lifecycle fixture rejected a wrong certificate and exercised Connect, add, confirmed removal, re-add, storage and Disconnect. CLI unit/compiled and vet checks passed. The workstation OpenSSL 4 rejects the pre-existing expired-certificate fixtures using `-days 0`; the full suite passed with OpenSSL 3 and those fixtures passed on RHEL. Updated registry/client/docs changes must be used together. The older HTTP deployment was not upgraded during this source-fix work.
+
 ## Hardening follow-ups and accepted constraints
 
-- The HTTP process runs as root with the default capability set and no systemd
+- The HTTPS process runs as root with the default capability set and no systemd
   filesystem/privilege sandbox. Reduce its privileged surface or qualify targeted
   restrictions. A blanket hardening template can break sudo, rootless Podman/user
   namespaces, configuration writes, relabeling or recovery.
