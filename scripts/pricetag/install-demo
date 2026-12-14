@@ -14,8 +14,10 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 
-from install import import_image, preflight, service_prefix, valid_hostname
+from install import import_image, preflight, service_prefix, valid_hostname, validate_private_bundle
 from demo_config import mock_configuration
+from maas_transport import MAAS_HOST
+from tls_bundle import validate_maas_bundle
 
 ROOT = Path(__file__).resolve().parents[2]
 INPUTS = Path('/root/pricetag-demo-inputs')
@@ -28,6 +30,8 @@ def main():
         parser.add_argument('--' + component + '-image', required=True,
                             help='immutable sha256 image ID in root Podman storage')
     parser.add_argument('--plan', action='store_true')
+    parser.add_argument('--maas-tls-bundle', type=Path,
+                        help='private server.pem, server.key and ca.pem for the internal MaaS service')
     args = parser.parse_args()
     if not valid_hostname(args.hostname):
         parser.error('hostname must be an IPv4 address or DNS name')
@@ -38,7 +42,11 @@ def main():
     print('Steps: prepare RHEL; import images; prepare/start services; providers remain host-managed')
     if args.plan:
         return
+    if args.maas_tls_bundle is None:
+        parser.error('--maas-tls-bundle is required; see docs/testing/pricetag-management-demo.md#install-on-a-fresh-benchmark-host')
     preflight('mock')
+    validate_private_bundle(args.maas_tls_bundle)
+    validate_maas_bundle(args.maas_tls_bundle, MAAS_HOST)
     if INPUTS.exists() or INPUTS.is_symlink():
         parser.error('demo inputs already exist; review the interrupted installation')
     os.umask(0o077)
@@ -70,6 +78,7 @@ def main():
         (INPUTS / name).write_text(json.dumps(value, indent=2) + '\n')
     run([sys.executable, ROOT / 'scripts/pricetag/prepare.py', '--hostname', args.hostname,
          '--praxis-image', ids[0], '--maas-image', ids[1], '--metering-image', ids[2],
+         '--maas-tls-bundle', args.maas_tls_bundle,
          '--mock-provider', '--managed-mock', '--mock-secret', secret,
          '--price-sources', INPUTS / 'prices.json'])
     run([ROOT / 'scripts/pricetag/start'])

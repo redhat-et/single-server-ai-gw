@@ -6,8 +6,8 @@ or real-provider latency. Never configure real provider keys on this host.
 
 ## Set up the benchmark host
 
-Follow the [RHEL requirements and AWS setup](../quickstarts/remote-gateway-pricetag/README.md#1-set-the-connection)
-and [copy the reviewed checkout](../quickstarts/remote-gateway-pricetag/README.md#2-copy-the-checkout).
+Follow the [RHEL requirements and AWS setup](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md#1-set-the-connection)
+and [copy the reviewed checkout](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md#2-copy-the-checkout).
 Choose a separate VM name such as `pricetag-perf` in the AWS commands. Then run
 over SSH, substituting that VM's public IP or DNS name:
 
@@ -19,14 +19,18 @@ sudo scripts/pricetag/install --mode mock --demo-fixture --hostname PERFORMANCE_
 This is a fresh installation, not an update command. It pulls the pinned
 MaaS, metering and Praxis images, configures the fixture and starts the
 Quadlet services. It needs no upstream provider credentials. For manual image
-preparation, follow [the image steps](../quickstarts/remote-gateway-pricetag/manual.md#1-prepare-rhel-and-images),
+preparation, follow [the image steps](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/manual.md#1-prepare-rhel-and-images),
 then prepare the mock configuration using the image variables from those steps:
+
+The manual image steps also provision `/root/maas-tls`. Pass that bundle to
+preparation: the pinned metering image requires verified private MaaS HTTPS.
 
 ```console
 GATEWAY_HOST='PERFORMANCE_VM_PUBLIC_IP_OR_DNS'
 sudo python3 scripts/pricetag/prepare.py --mock-provider \
   --hostname "$GATEWAY_HOST" --praxis-image "$PRAXIS_IMAGE" \
   --maas-image "$MAAS_IMAGE" --metering-image "$METERING_IMAGE" \
+  --maas-tls-bundle /root/maas-tls \
   --price-sources configs/pricetag/perf-price-sources.json --monthly-usd 5
 sudo scripts/pricetag/start
 ```
@@ -100,8 +104,7 @@ On the performance RHEL host:
 cd ~/secure-single-server
 PERF_RUN="perf-$(python3 -c 'import uuid; print(uuid.uuid4().hex[:8])')"
 sudo python3 scripts/pricetag/perf users \
-  --tokens "/root/pricetag-admin/$PERF_RUN" --prefix "$PERF_RUN" --count 20 \
-  --maas-url http://127.0.0.1:18086
+  --tokens "/root/pricetag-admin/$PERF_RUN" --prefix "$PERF_RUN" --count 20
 sudo python3 scripts/pricetag/perf run --url https://localhost:8443 \
   --ca /etc/praxis-pricetag/ca.pem --tokens "/root/pricetag-admin/$PERF_RUN" \
   --concurrency 1 5 10 20 --requests 100 --think 0 \
@@ -181,7 +184,7 @@ This checks through service APIs that missing prices permit setup with a warning
 and that copying a source rate prices the billed upstream ID, not an unused
 alias. It creates unique, unrouted synthetic price records and retains them for
 audit; existing model rates, users and usage are unchanged.
-See [fallback rates](../quickstarts/remote-gateway-pricetag/pricing.md#missing-price-fallback).
+See [fallback rates](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/pricing.md#missing-price-fallback).
 
 ## USD quota probe
 
@@ -228,3 +231,12 @@ using this deployment for long-lived users. The tested rootless Podman units use
 the `k8s-file` log driver with no per-container size cap (`-1B`); the short run
 showed stable journald usage, but it does not establish a long-term log bound.
 Set and verify a log rotation limit before running a long-lived service.
+
+To exercise the opt-in MaaS TLS profile in a disposable container fixture, use
+`tests/pricetag/component-images.py --maas-tls` or
+`tests/pricetag/container-demo.py --maas-tls` with the usual image arguments
+and a PriceTag build that supports `MAAS_API_CA_FILE`. The component fixture
+requires a PriceTag login to reject a valid synthetic key with unrelated CA
+trust and then authenticate the same key with the correct MaaS CA. Use the
+full-stack fixture to check the Praxis paths. The user provisioning commands
+use the prepared MaaS origin and CA by default.

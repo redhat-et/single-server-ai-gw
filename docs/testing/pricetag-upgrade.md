@@ -51,7 +51,7 @@ sudo python3 scripts/pricetag/build-metering \
 ```
 
 Use the same CPU architecture as the target host. Build/import MaaS and acquire
-Praxis using the [manual image instructions](../quickstarts/remote-gateway-pricetag/manual.md).
+Praxis using the [manual image instructions](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/manual.md).
 Root-owned Podman images must be tested with root-owned Podman here; importing
 into the RHEL service account is a separate installer step.
 
@@ -84,7 +84,7 @@ unqualified image at the only copy, and do not assume reverting its image can
 undo migrations.
 
 For a fresh mock host, follow the [management demo installation](pricetag-management-demo.md)
-and select source/image overrides from [image options](../quickstarts/remote-gateway-pricetag/images.md).
+and select source/image overrides from [image options](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/images.md).
 The installer is not an in-place upgrade command. Preserve the baseline or use
 a fresh test VM before following its installation steps.
 

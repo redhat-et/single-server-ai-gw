@@ -7,7 +7,7 @@ must be rejected by the gateway. Provider credentials stay on the server.
 
 ## Test locally with Podman
 
-Install the pinned CLIs from [client setup](../quickstarts/remote-gateway/users.md#2-prepare-the-client),
+Install the pinned CLIs from [client setup](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway/users.md#2-prepare-the-client),
 then run from this checkout as your ordinary user. Start the Podman VM on macOS
 if it is stopped:
 
@@ -54,7 +54,7 @@ The same complete matrix is used for RHEL testing.
 
 For normal use, obtain the HTTPS URL, an approved model ID, your caller JWT and
 any private CA certificate from the administrator. Follow
-[remote user setup](../quickstarts/remote-gateway/users.md) to launch your chosen
+[remote user setup](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway/users.md) to launch your chosen
 harness with `--url`, `--token-file` and, for a private CA, `--ca-file`.
 The launcher sets the following for local Qwen:
 
@@ -76,7 +76,7 @@ machines; the test bundle includes `tests/remote-client/`. Do not run these
 tests against the existing all-in-one installations.
 
 On the separate client, install Python 3.9+, OpenSSL, Git and the pinned CLIs
-from [remote user setup](../quickstarts/remote-gateway/users.md). Run as an
+from [remote user setup](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway/users.md). Run as an
 ordinary user. The runner creates a fresh project and isolated client home for
 each harness, excluding personal provider settings, credentials and proxy
 variables. Those automated sessions differ from normal interactive use.

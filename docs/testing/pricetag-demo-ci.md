@@ -5,7 +5,8 @@ before changing the released image pins.
 
 The [demo deployment workflow](../../.github/workflows/pricetag-demo.yml) runs on
 a disposable GitHub-hosted Linux runner. It builds the pinned PriceTag metering
-source, pulls the digest-pinned published MaaS and Praxis images, starts
+source, pulls the same digest-pinned MaaS API and Praxis images as the installer,
+checks the [MaaS API contract](../development/maas-api.md#repeat-the-isolated-contract-test), starts
 PostgreSQL, and runs the API/browser/quota suite against synthetic inference.
 No provider keys, SSH credentials or publishing secrets are required.
 

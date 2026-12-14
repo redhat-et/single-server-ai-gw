@@ -6,6 +6,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -14,12 +15,15 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts/common'))
+import harness as common_harness
 loader = importlib.machinery.SourceFileLoader('pricetag_harness', str(ROOT / 'scripts/pricetag/harness'))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 client = importlib.util.module_from_spec(spec)
 loader.exec_module(client)
 sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
 import prepare
+import maas_transport
 network_loader = importlib.machinery.SourceFileLoader(
     'pricetag_private_network', str(ROOT / 'scripts/pricetag/private-network.py'))
 network_spec = importlib.util.spec_from_loader(network_loader.name, network_loader)
@@ -39,6 +43,10 @@ external_database_spec = importlib.util.spec_from_loader(
     external_database_loader.name, external_database_loader)
 external_database = importlib.util.module_from_spec(external_database_spec)
 external_database_loader.exec_module(external_database)
+demo_loader = importlib.machinery.SourceFileLoader('pricetag_install_demo', str(ROOT / 'scripts/pricetag/install-demo'))
+demo_spec = importlib.util.spec_from_loader(demo_loader.name, demo_loader)
+install_demo = importlib.util.module_from_spec(demo_spec)
+demo_loader.exec_module(install_demo)
 
 
 class PreparationTest(unittest.TestCase):
@@ -47,6 +55,9 @@ class PreparationTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.database_ca = Path(temporary.name)/'ca.pem'
         self.database_ca.write_text('certificate fixture\n')
+        deployment = patch.object(external_database, 'DEPLOY', Path(temporary.name) / 'deployment')
+        deployment.start()
+        self.addCleanup(deployment.stop)
 
     def test_routing_requests_are_paced_without_retries(self):
         spec = importlib.util.spec_from_file_location('paced_routing', ROOT / 'tests/pricetag/rhel-routing.py')
@@ -222,6 +233,43 @@ class PreparationTest(unittest.TestCase):
         result = subprocess.run(command, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
 
+    def test_demo_installer_requires_maas_tls_before_host_access(self):
+        command = [sys.executable, str(ROOT / 'scripts/pricetag/install-demo'),
+                   '--hostname', 'gateway.example']
+        for component in ('praxis', 'maas', 'metering'):
+            command += ['--' + component + '-image', 'sha256:' + 'a' * 64]
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('--maas-tls-bundle is required', result.stderr)
+
+    def test_demo_installer_passes_validated_maas_bundle_to_preparation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / 'maas-tls'
+            argv = ['install-demo', '--hostname', 'gateway.example', '--maas-tls-bundle', str(bundle)]
+            for component in ('praxis', 'maas', 'metering'):
+                argv += ['--' + component + '-image', 'sha256:' + 'a' * 64]
+            commands = []
+            def host_command(command, **kwargs):
+                commands.append(list(map(str, command)))
+                return SimpleNamespace(returncode=1 if 'exists' in command else 0)
+            def demo_path(value):
+                if str(value) == '/etc/containers/systemd/users':
+                    return Path(temporary) / 'units'
+                return Path(value)
+            with patch.object(sys, 'argv', argv), patch.object(install_demo, 'preflight'), \
+                    patch.object(install_demo, 'validate_private_bundle'), \
+                    patch.object(install_demo, 'validate_maas_bundle'), \
+                    patch.object(install_demo, 'Path', side_effect=demo_path), \
+                    patch.object(install_demo, 'INPUTS', Path(temporary) / 'inputs'), \
+                    patch.object(install_demo, 'service_prefix', return_value=['service-user']), \
+                    patch.object(install_demo, 'import_image', return_value='sha256:' + 'a' * 64), \
+                    patch('pwd.getpwnam', return_value=SimpleNamespace(pw_uid=995)), \
+                    patch.object(subprocess, 'run', side_effect=host_command), \
+                    patch.object(os, 'umask'), contextlib.redirect_stdout(io.StringIO()):
+                install_demo.main()
+            preparation = next(c for c in commands if str(ROOT / 'scripts/pricetag/prepare.py') in c)
+            self.assertEqual(preparation[preparation.index('--maas-tls-bundle') + 1], str(bundle))
+
 
     def test_managed_mock_supports_authenticated_ui_routes(self):
         original, models = prepare.mock_inputs(managed=True)
@@ -291,6 +339,47 @@ class PreparationTest(unittest.TestCase):
             self.assertIn({'unless': {'path': path}}, guard['conditions'])
         self.assertIn({'path_prefix': '/api/v1/admin/pricing/reprice/', 'cluster': 'dashboard'}, router['routes'])
         self.assertNotIn({'path_prefix': '/api/v1/admin/', 'cluster': 'dashboard'}, router['routes'])
+
+    def test_admin_console_key_and_policy_routes_use_dashboard_authentication(self):
+        # The metering admin console reaches these two tabs through the
+        # dashboard chain: /admin/keys renders "User keys" and
+        # /admin/dashboard-policies renders the country/legacy restrictions.
+        # The console only lists keys; personal create and revoke use
+        # /api/v1/me/keys, so the admin inventory is GET-only. Both are served
+        # by the pinned metering image, so the edge allowlist must not answer
+        # them with its own "Route not available".
+        original, models = prepare.mock_inputs()
+        result = prepare.render(original, models)
+        edge = next(c for c in result['filter_chains'] if c['name'] == 'edge')
+        router = next(f for f in edge['filters'] if f['filter'] == 'router')
+        guard = next(f for f in edge['filters'] if f.get('body') == 'Route not available')
+        self.assertIn({'path': '/api/v1/admin/keys', 'cluster': 'dashboard'}, router['routes'])
+        self.assertIn({'unless': {'path': '/api/v1/admin/keys', 'methods': ['GET']}},
+                      guard['conditions'])
+        self.assertIn({'path': '/api/v1/admin/dashboard-policies', 'cluster': 'dashboard'},
+                      router['routes'])
+        self.assertIn({'unless': {'path': '/api/v1/admin/dashboard-policies'}},
+                      guard['conditions'])
+        self.assertIn({'path_prefix': '/api/v1/admin/dashboard-policies/', 'cluster': 'dashboard'},
+                      router['routes'])
+        self.assertIn({'unless': {'path_prefix': '/api/v1/admin/dashboard-policies/'}},
+                      guard['conditions'])
+        self.assertNotIn({'path_prefix': '/api/v1/admin/keys/', 'cluster': 'dashboard'},
+                         router['routes'])
+        self.assertNotIn({'path_prefix': '/api/v1/admin/', 'cluster': 'dashboard'}, router['routes'])
+
+    def test_model_access_admin_api_uses_dashboard_authentication(self):
+        # The console's Model access, People & service identities and Over
+        # limit panels call the tenant model-access API under /api/v2. With the
+        # prefix allowed, metering answers roles, subjects, cost-centers,
+        # catalog and over-limit; without it the edge guard 404s the whole tab.
+        original, models = prepare.mock_inputs()
+        result = prepare.render(original, models)
+        edge = next(c for c in result['filter_chains'] if c['name'] == 'edge')
+        router = next(f for f in edge['filters'] if f['filter'] == 'router')
+        guard = next(f for f in edge['filters'] if f.get('body') == 'Route not available')
+        self.assertIn({'path_prefix': '/api/v2/tenants/', 'cluster': 'dashboard'}, router['routes'])
+        self.assertIn({'unless': {'path_prefix': '/api/v2/tenants/'}}, guard['conditions'])
 
     def test_postgres_bootstrap_is_idempotent_and_quotes_generated_passwords(self):
         sql = prepare.postgres_bootstrap("metering'pw", 'maas-pw')
@@ -614,6 +703,13 @@ class PerformanceTest(unittest.TestCase):
 
 
 class MaaSKeyTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        deployment = patch.object(maas_transport, 'DEPLOY', Path(temporary.name) / 'deployment')
+        deployment.start()
+        self.addCleanup(deployment.stop)
+
     def test_create_uses_subject_headers_and_writes_one_time_key_privately(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'alice.key'
@@ -677,13 +773,17 @@ class HarnessTest(unittest.TestCase):
             'provider': 'vllm', 'upstream_model': 'qwen3.8-27b-int4',
             'context': 32768, 'output': 8192, 'apis': ['openai', 'anthropic']}}
 
-    def preview(self, name, *extra, catalog_rows=None):
+    def preview(self, name, *extra, catalog_rows=None, standalone=('--standalone',)):
+        # Ordinary configuration tests stub the probe so they pass on machines
+        # without an OpenCode binary; dedicated probe tests cover the real path.
         output = io.StringIO()
         catalog = io.BytesIO(json.dumps({'data': catalog_rows or [self.model]}).encode())
         with patch.object(sys, 'argv', ['harness', name, '--url', 'https://localhost:8443',
                 '--key-file', str(self.token), '--model', self.model['id'], '--print-config', *extra]), \
              patch.object(client.urllib.request, 'build_opener') as opener, \
              patch.object(client.Path, 'home', return_value=Path(self.directory.name)), \
+             patch.object(common_harness, '_opencode_standalone_support',
+                          return_value=tuple(standalone)), \
              contextlib.redirect_stdout(output):
             opener.return_value.open.return_value = catalog
             client.main()
@@ -692,6 +792,131 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(request.full_url, 'https://localhost:8443/v1/models')
         self.assertIsNone(request.get_header('Authorization'))
         return json.loads(output.getvalue())
+
+    def standalone(self, **run):
+        # The probe is cached per process, so each case starts from a clean cache.
+        common_harness._opencode_standalone_support.cache_clear()
+        self.addCleanup(common_harness._opencode_standalone_support.cache_clear)
+        with patch.object(common_harness.subprocess, 'run', **run) as probe:
+            return common_harness.opencode_standalone(), probe
+
+    def test_opencode_standalone_flag_only_when_supported(self):
+        supported = SimpleNamespace(
+            returncode=0,
+            stdout='FLAGS\n  --standalone            Run with a private server\n')
+        legacy = SimpleNamespace(returncode=0, stdout='USAGE\n  opencode [flags] [<directory>]\n')
+        self.assertEqual(self.standalone(return_value=supported)[0], ['--standalone'])
+        self.assertEqual(self.standalone(return_value=legacy)[0], [])
+
+    def test_opencode_standalone_matches_the_whole_flag(self):
+        for help_text in ('  --standalone-port  bind a port\n',
+                          '  --no-standalone    share the server\n',
+                          '  --standalonex      typo\n',
+                          '--standalone            no indent\n',
+                          '    --standalone appears in prose\n'):
+            with self.subTest(help_text=help_text):
+                self.assertEqual(
+                    self.standalone(return_value=SimpleNamespace(returncode=0, stdout=help_text))[0],
+                    [])
+        for help_text in ('  --standalone,   Run privately\n', '  --standalone=1\n',
+                          '\t--standalone\t\tprivate server\n',
+                          '    --standalone            private server\n'):
+            with self.subTest(help_text=help_text):
+                self.assertEqual(
+                    self.standalone(return_value=SimpleNamespace(returncode=0, stdout=help_text))[0],
+                    ['--standalone'])
+
+    def test_opencode_standalone_stops_when_the_probe_fails(self):
+        broken = SimpleNamespace(returncode=1, stdout='', stderr='boom\n')
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, 'not launching without confirming'):
+                self.standalone(side_effect=OSError('missing'))
+            with self.assertRaisesRegex(ValueError, 'not launching without confirming'):
+                self.standalone(side_effect=subprocess.SubprocessError('interrupted'))
+            with self.assertRaisesRegex(ValueError, 'exited 1'):
+                self.standalone(return_value=broken)
+
+    def test_print_config_command_reflects_the_probed_flag(self):
+        self.assertIn('--standalone', self.preview('opencode')['command'])
+        self.assertNotIn('--standalone', self.preview('opencode', standalone=())['command'])
+
+    def test_print_config_survives_missing_opencode_but_launch_still_refuses(self):
+        common_harness._opencode_standalone_support.cache_clear()
+        self.addCleanup(common_harness._opencode_standalone_support.cache_clear)
+        output, errors = io.StringIO(), io.StringIO()
+        argv = ['harness', 'opencode', '--url', 'https://localhost:8443',
+                '--key-file', str(self.token), '--model', self.model['id']]
+        with patch.object(client.urllib.request, 'build_opener') as opener, \
+             patch.object(common_harness.subprocess, 'run', side_effect=FileNotFoundError('missing')), \
+             patch.object(client.os, 'execvpe') as execute, \
+             contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            opener.return_value.open.return_value = io.BytesIO(
+                json.dumps({'data': [self.model]}).encode())
+            with patch.object(sys, 'argv', [*argv, '--print-config']):
+                client.main()
+            selected = json.loads(output.getvalue())
+            self.assertNotIn(self.token.read_text(), output.getvalue())
+            self.assertEqual(selected['command'], ['opencode'])
+            self.assertIn('preview only:', errors.getvalue())
+            self.assertIn('checked again at launch', errors.getvalue())
+            opener.return_value.open.return_value = io.BytesIO(
+                json.dumps({'data': [self.model]}).encode())
+            with patch.object(sys, 'argv', argv), \
+                 self.assertRaisesRegex(ValueError, 'not launching without confirming'):
+                client.main()
+            execute.assert_not_called()
+
+    def test_refuses_to_launch_opencode_when_the_probe_fails(self):
+        common_harness._opencode_standalone_support.cache_clear()
+        self.addCleanup(common_harness._opencode_standalone_support.cache_clear)
+        with patch.object(sys, 'argv', ['harness', 'opencode', '--url', 'https://localhost:8443',
+                '--key-file', str(self.token), '--model', self.model['id']]), \
+             patch.object(client.urllib.request, 'build_opener') as opener, \
+             patch.object(client.Path, 'home', return_value=Path(self.directory.name)), \
+             patch.object(common_harness.subprocess, 'run', side_effect=OSError('missing')), \
+             patch.object(client.os, 'execvpe') as execute, \
+             contextlib.redirect_stderr(io.StringIO()):
+            opener.return_value.open.return_value = io.BytesIO(
+                json.dumps({'data': [self.model]}).encode())
+            with self.assertRaisesRegex(ValueError, 'not launching without confirming'):
+                client.main()
+        execute.assert_not_called()
+
+    def test_opencode_probe_scrubs_settings_and_credentials(self):
+        supported = SimpleNamespace(returncode=0, stdout='  --standalone   private server\n')
+        with patch.dict(os.environ, {'OPENCODE_CONFIG_CONTENT': '{}',
+                                     'OPENCODE_CONFIG': '/tmp/x.json',
+                                     'OPENAI_API_KEY': 'sk-leak',
+                                     'OPENCODE_BIN': '/opt/opencode',
+                                     'PATH': '/usr/bin'}, clear=True):
+            _, probe = self.standalone(return_value=supported)
+        environment = probe.call_args.kwargs['env']
+        self.assertEqual(set(environment), {'PATH', 'OPENCODE_BIN'})
+
+    def test_opencode_standalone_probes_once_per_process(self):
+        supported = SimpleNamespace(returncode=0, stdout='  --standalone   private server\n')
+        _, probe = self.standalone(return_value=supported)
+        common_harness.opencode_standalone()
+        common_harness.opencode_standalone()
+        self.assertEqual(probe.call_count, 1)
+
+    def test_opencode_launch_is_standalone(self):
+        # OpenCode 2.x keeps the first launch's config in a shared background
+        # service, so a second key on the same workstation is billed to the
+        # first user unless the launch gets its own server.
+        with patch.object(client, 'opencode_standalone', return_value=['--standalone']):
+            selected = self.preview('opencode', catalog_rows=[self.model])
+        self.assertEqual(selected['command'][:2], ['opencode', '--standalone'])
+
+    def test_opencode_prompt_keeps_standalone_after_run(self):
+        base = ('opencode', 'openai', 'gpt-5.4-mini', 'https://gateway.example', 'sk-oai-caller')
+        with patch.object(common_harness, 'opencode_standalone', return_value=['--standalone']):
+            command, _ = common_harness.configuration(*base, prompt='hello')
+        self.assertEqual(command[:5], ['opencode', 'run', '--standalone', '--format', 'json'])
+        self.assertEqual(command[-1], 'hello')
+        with patch.object(common_harness, 'opencode_standalone', return_value=[]):
+            command, _ = common_harness.configuration(*base, prompt='hello')
+        self.assertEqual(command[:4], ['opencode', 'run', '--format', 'json'])
 
     def test_unified_alias_uses_catalog_limits_for_every_harness(self):
         openai_model = {'id': 'openai/gpt-6-luna', 'praxis': {

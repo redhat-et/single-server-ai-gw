@@ -23,6 +23,7 @@ DEPLOY = Path('/etc/praxis-pricetag')
 ADMIN = Path('/root/pricetag-admin')
 sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
 from prepare import POSTGRES, PYTHON
+from maas_tls_fixture import bundle, mount_options
 
 
 def run(command, **options):
@@ -144,6 +145,8 @@ def main():
     parser.add_argument('--praxis-image', required=True)
     parser.add_argument('--node-modules', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--maas-tls', action='store_true',
+                        help='exercise native MaaS TLS with verified PriceTag and Praxis callers')
     args = parser.parse_args()
     if os.geteuid() != 0 or DEPLOY.exists() or DEPLOY.is_symlink() or ADMIN.exists() or ADMIN.is_symlink():
         parser.error('requires root on a disposable host without an existing deployment')
@@ -166,9 +169,12 @@ def main():
         with tempfile.TemporaryDirectory(prefix='pricetag-ci-') as temporary:
             sources = Path(temporary) / 'prices.json'
             sources.write_text('{}')
-            run([sys.executable, ROOT / 'scripts/pricetag/prepare.py', '--hostname', 'localhost',
-                 '--praxis-image', images[0], '--maas-image', images[1], '--metering-image', images[2],
-                 '--mock-provider', '--managed-mock', '--price-sources', sources])
+            command = [sys.executable, ROOT / 'scripts/pricetag/prepare.py', '--hostname', 'localhost',
+                       '--praxis-image', images[0], '--maas-image', images[1], '--metering-image', images[2],
+                       '--mock-provider', '--managed-mock', '--price-sources', sources]
+            if args.maas_tls:
+                command.extend(['--maas-tls-bundle', bundle(Path(temporary) / 'maas-tls')])
+            run(command)
         # Container UID 1001 needs the generated test mounts; parents stay private.
         for path in (DEPLOY / 'gateway').iterdir():
             path.chmod(0o644)
@@ -204,54 +210,22 @@ def main():
                    '-e', 'PGDATA=/var/lib/postgresql/data/pgdata')
         bootstrap_database(db)
         stage = 'maas'
-        # enmaas-api creates no tables at runtime: run its idempotent
-        # migration before the API, exactly as scripts/pricetag/start does.
-        # The hardened read-only rootfs is sufficient: app.migrate only
-        # executes DDL over the database connection; PYTHONDONTWRITEBYTECODE=1
-        # makes that no-writes contract explicit instead of relying on
-        # CPython silently skipping __pycache__ writes it cannot make on
-        # the read-only rootfs. DATABASE_URL's `pricetag-db`
-        # host resolves through the network alias start() gives the database
-        # container; the one-shot needs no alias of its own because name
-        # resolution is network-wide. The image starts the API via CMD (no
-        # ENTRYPOINT), so the migration is a plain command override from the
-        # pinned /srv/enmaas-api workdir, and the deployment's generated
-        # maas.env is the image's complete runtime contract — the
-        # MAAS_RUNTIME_MODE-style flags previously passed here belonged to
-        # the retired Ladas image. The plain-HTTP /health readiness below
-        # asserts the standalone binding. The one-shot takes a fixed address
-        # reserved from the TOP of the subnet: netavark's host-local IPAM
-        # hands dynamically attached containers — here only the database —
-        # addresses sequentially from the bottom of the range, and podman
-        # network inspect reports per-container addresses only on podman 5
-        # (the CI runner's 4.9 output has no containers map), so selecting
-        # from live state would silently degrade to the bottom of the range
-        # there and collide with the database's dynamic lease. The top host
-        # is beyond any allocation for this demo's handful of containers on
-        # every engine version and disjoint from the gateway's later static
-        # claim (and from the network and broadcast addresses the scan
-        # never touches), so the explicit --ip cannot collide, and the run
-        # itself is the atomic claim: netavark rejects an address taken in
-        # between with a loud IPAM error rather than double-allocating it.
-        network = ipaddress.ip_network(subnet['subnet'])
-        reserved = {ipaddress.ip_address(subnet['gateway']), ipaddress.ip_address(praxis_ip)}
-        migrate_ip = next(
-            str(ipaddress.ip_address(address))
-            for address in range(int(network.broadcast_address) - 1, int(network.network_address), -1)
-            if ipaddress.ip_address(address) not in reserved)
-        podman('run', '--rm', '--network', private, '--read-only', '--user', '1001:1001',
-               '--cap-drop', 'all', '--security-opt', 'no-new-privileges',
-               '--ip', migrate_ip, '--workdir', '/srv/enmaas-api',
-               '-e', 'PYTHONDONTWRITEBYTECODE=1',
-               '--env-file', DEPLOY / 'maas.env', images[1], 'python', '-m', 'app.migrate')
+        maas_mounts, metering_mounts, praxis_trust = [], [], []
+        if args.maas_tls:
+            maas_mounts = mount_options(DEPLOY, 'maas')
+            metering_mounts = mount_options(DEPLOY, 'metering')
+            praxis_trust = [*mount_options(DEPLOY, 'gateway'),
+                            '-e', 'SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt',
+                            '-e', 'SSL_CERT_DIR=/etc/pricetag-maas-ca']
+        # The Go EnMaaS profile migrates the database before serving.
         maas = start('maas', images[1], private, '--read-only', '--user', '1001:1001',
-                    '-p', '127.0.0.1:18086:8080', '--env-file', DEPLOY / 'maas.env')
-        ready('http://127.0.0.1:18086/health')
+                    '-p', '127.0.0.1:18086:8080', '--env-file', DEPLOY / 'maas.env', *maas_mounts)
+        run([sys.executable, ROOT / 'scripts/pricetag/maas-ready.py'])
         # Only the metering container and loopback-published host mint keys.
         stage = 'metering'
         meter = start('metering', images[2], private, '--read-only', '--user', '1001:1001',
                       '-p', '127.0.0.1:18087:8080', '--env-file', DEPLOY / 'metering.env',
-                      '-v', str(DEPLOY / 'catalog') + ':/etc/gateway-catalog:ro,Z')
+                      '-v', str(DEPLOY / 'catalog') + ':/etc/gateway-catalog:ro,Z', *metering_mounts)
         ready('http://127.0.0.1:18087/ready')
         stage = 'bootstrap APIs'
         run([sys.executable, ROOT / 'scripts/pricetag/maas-key', 'create', '--subject', 'admin',
@@ -278,7 +252,7 @@ def main():
                '-p', '127.0.0.1:8443:8443', '-e', 'CUSTOM_MOCK_API_KEY=synthetic-anthropic',
                '-v', str(DEPLOY / 'gateway') + ':/etc/praxis:ro,Z',
                '-v', str(DEPLOY / 'm2m-secret') + ':/run/secrets/pricetag-m2m:ro,Z',
-               images[0], '-c', '/etc/praxis/gateway.json')
+               *praxis_trust, images[0], '-c', '/etc/praxis/gateway.json')
         for _ in range(60):
             result = subprocess.run(['curl', '--noproxy', '*', '--fail', '--silent', '--cacert',
                                      str(DEPLOY / 'ca.pem'), 'https://localhost:8443/login', '-o', '/dev/null'],

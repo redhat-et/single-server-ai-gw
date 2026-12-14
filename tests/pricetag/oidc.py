@@ -91,6 +91,13 @@ class OIDC(unittest.TestCase):
             self.assertFalse('/api/v1/users/'.startswith(rule['path_prefix']) if 'path_prefix' in rule else False)
 
     def test_prepare_writes_private_oidc_settings_and_only_leaf_tls(self):
+        self.check_prepared_catalog(False)
+        self.check_prepared_catalog(True)
+
+    def test_prepare_combines_catalog_oidc_and_verified_maas_https(self):
+        self.check_prepared_catalog(True, maas_https=True)
+
+    def check_prepared_catalog(self, catalog_enabled, maas_https=False):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             config, admin = root/'config', root/'admin'
@@ -109,6 +116,12 @@ class OIDC(unittest.TestCase):
                     '--price-sources', str(prices), '--directory', str(config),
                     '--admin-directory', str(admin), '--oidc-config', str(oidc),
                     '--tls-bundle', str(root)]
+            maas_tls = None
+            if maas_https:
+                args += ['--maas-tls-bundle', str(root / 'maas')]
+                maas_tls = (files['server.pem'], files['server.key'], b'synthetic MaaS CA')
+            if catalog_enabled:
+                args.append('--standalone-model-catalog')
             for flag in ('--metering-image', '--maas-image', '--praxis-image'):
                 args += [flag, 'sha256:' + 'a'*64]
             output = io.StringIO()
@@ -118,6 +131,7 @@ class OIDC(unittest.TestCase):
                      patch.object(prepare.pwd, 'getpwnam', return_value=SimpleNamespace(pw_gid=os.getgid())), \
                      patch.object(prepare.os, 'chown'), patch.object(prepare, 'validate_tls_bundle', return_value=files), \
                      patch.object(prepare, 'load_oidc', return_value=validated_oidc), \
+                     patch.object(prepare, 'validate_maas_bundle', return_value=maas_tls) as validate_maas, \
                      patch.object(prepare, 'praxis_image_source',
                                   return_value='https://github.com/redhat-et/praxis-ai'), \
                      contextlib.redirect_stdout(output):
@@ -143,10 +157,41 @@ class OIDC(unittest.TestCase):
             self.assertNotEqual(partner_secret, (config/'management-secret').read_text().strip())
             self.assertEqual((config/'partner-secret').stat().st_mode & 0o777, 0o600)
             self.assertEqual((config/'metering.env').stat().st_mode & 0o777, 0o640)
+            catalog_secret_path = admin/'catalog-secret'
+            if catalog_enabled:
+                catalog_secret = catalog_secret_path.read_text().strip()
+                self.assertTrue(catalog_secret)
+                self.assertIn('MODEL_CATALOG_SOURCE=standalone-file\n', env)
+                self.assertIn('MODEL_CATALOG_API_SECRET=' + catalog_secret + '\n', env)
+                self.assertEqual(catalog_secret_path.stat().st_mode & 0o777, 0o600)
+                self.assertNotIn(catalog_secret, output.getvalue())
+                self.assertNotIn(catalog_secret, (config/'quadlets/pricetag-metering.container').read_text())
+                self.assertNotEqual(catalog_secret, partner_secret)
+                self.assertNotEqual(catalog_secret, (config/'management-secret').read_text().strip())
+                self.assertNotEqual(catalog_secret, (config/'m2m-secret').read_text().strip())
+            else:
+                self.assertNotIn('MODEL_CATALOG_', env)
+                self.assertFalse(catalog_secret_path.exists())
+
             self.assertEqual((admin/'tls/server-key.pem').stat().st_mode & 0o777, 0o600)
             unit = (config/'quadlets/pricetag-metering.container').read_text()
             self.assertIn('AddHost=issuer.example:10.0.0.11\n', unit)
             self.assertIn('PublishPort=127.0.0.1:18087:8080\n', unit)
+            volumes = [line.removeprefix('Volume=') for line in unit.splitlines()
+                       if line.startswith('Volume=')]
+            self.assertIn(f'{config}/catalog:/etc/gateway-catalog:ro', volumes)
+            if maas_https:
+                validate_maas.assert_called_once_with(root / 'maas', 'pricetag-maas')
+                origin = 'https://pricetag-maas:8080'
+                validator = f'{origin}/internal/v1/api-keys/validate'
+                self.assertIn(f'MAAS_VALIDATE_URL={validator}\n', env)
+                self.assertIn(f'KEY_SERVICE_URL={origin}\n', env)
+                self.assertIn(f'MAAS_API_URL={origin}\n', env)
+                self.assertIn('MAAS_API_CA_FILE=/etc/pricetag-maas-ca/ca.pem\n', env)
+                filters = [f for chain in gateway['filter_chains'] for f in chain['filters']
+                           if f['filter'] == 'api_key_auth']
+                self.assertEqual({f['token_header']: f['validate_url'] for f in filters},
+                                 {'authorization': validator, 'x-api-key': validator})
             self.assertFalse(list(config.rglob('ca-key.pem')) + list(admin.rglob('ca-key.pem')))
             for secret in ('synthetic-secret-123456', partner_secret):
                 self.assertNotIn(secret, output.getvalue())

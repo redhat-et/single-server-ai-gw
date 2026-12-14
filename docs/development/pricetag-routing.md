@@ -61,7 +61,7 @@ Keep the generated rewrite rules when using this image.
 ## Boundaries
 
 - Provider setup, aliases, catalog limits, prices, keys and activation commands
-  stay as documented in [Providers and models](../quickstarts/remote-gateway-pricetag/providers.md).
+  stay as documented in [Providers and models](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/providers.md).
 - Different aliases can select different connections for the same upstream ID.
   Their credentials remain separate; PriceTag's model-price identity remains
   the upstream ID, so this does not introduce supplier-specific prices.

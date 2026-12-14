@@ -122,17 +122,32 @@ ruby -e '
   end
 ' "${markdown_files[@]}"
 
-[[ -f docs/quickstarts/all-in-one/users.md ]] || die "user workflow is missing"
+[[ -f README.md ]] || die "repository overview README is missing"
+[[ -f docs/README.md ]] || die "repository documentation map is missing"
 [[ -f docs/testing/README.md ]] || die "testing index is missing"
-for file in docs/quickstarts/all-in-one/in-memory.md docs/quickstarts/all-in-one/valkey.md docs/quickstarts/all-in-one/switchyard.md; do
-  rg -q '^## 1\. Transfer the administrator deployment bundle$' "${file}"
-  rg -q 'configs/all-in-one configs/common' "${file}"
-  if rg -q 'git clone' "${file}"; then
-    printf 'deployment quickstart clones the repository on RHEL: %s\n' "${file}" >&2
-    exit 1
+# Both entry points must link to the published user guides as Markdown links,
+# not mention the host in passing. Check the five required entry points.
+for map in README.md docs/README.md; do
+  for section in deploy/ use/quickstart/ clients/ quickstarts/architecture-walkthrough/ operate/users-budgets/; do
+    rg -qF "](https://redhat-et.github.io/enmaas-docs/${section}" "${map}" ||
+      die "${map} does not link to the enmaas-docs ${section} guide"
+  done
+done
+# User guides live in enmaas-docs. Guard against a relocated copy rather than
+# testing three directory names. Internal material that stays here is listed
+# below and excluded from the published site by scripts/docs/stage.py.
+user_guide_paths=(
+  "docs/quickstarts"
+  "docs/examples"
+)
+for path in "${user_guide_paths[@]}" docs/deployment-methods.md; do
+  if [[ -e "${path}" || -L "${path}" ]]; then
+    die "user guides belong in the enmaas-docs repository: ${path}"
   fi
 done
-if rg -n 'developer-workflow|quickstart-(persistent|podman|switchyard|valkey)|testing-(fedora-coreos|rhel-vm)' README.md docs; then
+if git grep -n -E 'developer-workflow|quickstart-(persistent|podman|switchyard|valkey)|testing-(fedora-coreos|rhel-vm)' \
+     -- ':!docs/development/enmaas-vs-mini-production-readiness.md' \
+        ':!tests/shared-gateway-static.sh' ':!after-login.yml'; then
   printf 'obsolete documentation path found\n' >&2
   exit 1
 fi

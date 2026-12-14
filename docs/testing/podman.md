@@ -59,7 +59,7 @@ podman port praxis-dev
 Expected published ports are `127.0.0.1:8080` and `127.0.0.1:8081`. Admin port
 `9901` is reachable only from inside the container.
 
-Use the [user workflow](../quickstarts/all-in-one/users.md) to configure a harness, or
+Use the [user workflow](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/all-in-one/users.md) to configure a harness, or
 send a direct request:
 
 ```console
@@ -81,5 +81,5 @@ podman stop praxis-dev
 
 For boot startup, failure recovery, protected secrets, and an
 administrator-owned policy, continue with the [in-memory deployment
-quickstart](../quickstarts/all-in-one/in-memory.md) or the [Valkey deployment
-quickstart](../quickstarts/all-in-one/valkey.md).
+quickstart](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/all-in-one/in-memory.md) or the [Valkey deployment
+quickstart](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/all-in-one/valkey.md).

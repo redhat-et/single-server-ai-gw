@@ -17,8 +17,10 @@ import unicodedata
 from urllib.parse import parse_qsl, quote, unquote, urlsplit, urlunsplit
 
 from gateway import render
+from maas_transport import CA_DIR, MAAS_HOST, TLS_DIR, VALIDATE_PATH, origin, server_tls
 from oidc_config import load as load_oidc
 from tls_bundle import validate as validate_tls_bundle
+from tls_bundle import validate_maas_bundle
 
 ROOT = Path(__file__).resolve().parents[2]
 # 17.12-fips pinned per architecture: registry.access.redhat.com fails
@@ -296,12 +298,15 @@ def main():
     parser.add_argument('--praxis-image', required=True, help='local immutable image ID containing MaaS auth and metering filters')
     parser.add_argument('--maas-image', required=True, help='local immutable cluster-free MaaS API image ID')
     parser.add_argument('--metering-image', required=True, help='local image ID sha256:... in praxis-svc storage')
+    parser.add_argument('--standalone-model-catalog', action='store_true',
+                        help='enable the standalone model catalog for a verified compatible PriceTag image')
     parser.add_argument('--hostname', required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--vllm-only', action='store_true',
                         help='expose only local vLLM; do not mount cloud provider secrets')
     mode.add_argument('--mock-provider', action='store_true',
                       help='isolated synthetic provider for a fresh performance-test VM')
+    parser.add_argument('--mock-profiles', action='store_true', help='mock standard replaceable provider profiles')
     parser.add_argument('--managed-mock', action='store_true', help='authenticated mock providers for the management demo')
     parser.add_argument('--mock-secret', default='pricetag-mock-ui-v1', help='existing synthetic credential Podman secret')
     parser.add_argument('--sample-users', action=argparse.BooleanOptionalAction, default=True,
@@ -313,6 +318,7 @@ def main():
                         help='private file containing a URL to the existing external metering database')
     parser.add_argument('--external-database-ca-file', type=Path,
                         help='CA certificate used when the external URL sets sslmode=verify-full')
+    parser.add_argument('--maas-tls-bundle', type=Path, help='separate server.pem, server.key and ca.pem for MaaS')
     parser.add_argument('--tls-bundle', type=Path, help='pre-issued server.pem, server.key and ca.pem; never a CA signing key')
     parser.add_argument('--oidc-config', type=Path, help='private root-owned JSON for optional external browser SSO')
     parser.add_argument('--price-sources', type=Path, required=True,
@@ -322,6 +328,8 @@ def main():
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.error('run as root on the RHEL host')
+    if args.mock_profiles and (not args.mock_provider or args.managed_mock or args.provider_unit is None):
+        parser.error('--mock-profiles requires --mock-provider and --provider-unit, without --managed-mock')
     if args.managed_mock and not args.mock_provider:
         parser.error('--managed-mock requires --mock-provider')
     if args.managed_mock and not re.fullmatch(r'pricetag-mock-ui-v[0-9]+', args.mock_secret):
@@ -343,12 +351,20 @@ def main():
     elif args.external_database_ca_file is not None:
         parser.error('--external-database-ca-file requires both external database URL files')
     tls_files = validate_tls_bundle(args.tls_bundle, args.hostname) if args.tls_bundle else None
+    maas_tls = validate_maas_bundle(args.maas_tls_bundle, MAAS_HOST) if args.maas_tls_bundle else None
+    maas_origin = origin(maas_tls is not None)
+    validator_url = maas_origin + VALIDATE_PATH
     oidc_env, oidc_ca, oidc_host = load_oidc(args.oidc_config, f'https://{args.hostname}:8443') if args.oidc_config else ({}, None, None)
     for directory in (args.directory, args.admin_directory):
         if not directory.is_absolute() or re.search(r'[\s%]', str(directory)) or directory.exists():
             parser.error('use new absolute directories without whitespace or percent signs')
     owner = pwd.getpwnam('praxis-svc')
-    if args.mock_provider:
+    if args.mock_profiles:
+        from mock_profiles import configuration
+        from demo_config import native_inputs
+        document = configuration()
+        original, models = native_inputs(document), document['models']
+    elif args.mock_provider:
         original, models = mock_inputs(managed=args.managed_mock)
     else:
         models = json.loads(args.models.read_text())
@@ -359,14 +375,14 @@ def main():
     config = render(original, models,
                     list(dict.fromkeys([f'https://{args.hostname}:8443', 'https://localhost:8443'])),
                     metrics_address=praxis_metrics_address(family),
-                    body_authoritative=praxis_body_authoritative(family))
+                    body_authoritative=praxis_body_authoritative(family), maas_validate_url=validator_url)
     sources = json.loads(args.price_sources.read_text())
     if not isinstance(sources, dict) or any(not isinstance(v, str) for v in sources.values()):
         parser.error('price-sources must map aliases to model names')
     if not args.mock_provider and any(m['id'] == sources.get(m['id'], m['model']) for m in models):
         parser.error('use distinct gateway aliases to keep their initial pricing snapshot stable')
     provider_secrets = [f'Secret={args.mock_secret},type=env,target=CUSTOM_MOCK_API_KEY'] if args.managed_mock else []
-    for line in ([] if args.mock_provider else args.provider_unit.read_text().splitlines()):
+    for line in ([] if args.mock_provider and not args.mock_profiles else args.provider_unit.read_text().splitlines()):
         if re.fullmatch(r'Secret=[A-Za-z0-9_.-]+,type=env,target=[A-Z0-9_]+_API_KEY', line):
             provider_secrets.append(line)
     needed = {entry['env_var'] for chain in config['filter_chains'] for f in chain['filters']
@@ -392,6 +408,24 @@ def main():
     units = args.directory / 'quadlets'
     bundle.mkdir(mode=0o750)
     units.mkdir(mode=0o750)
+    maas_key_mount = maas_ca_mount = praxis_trust = ''
+    metering_tls = {}
+    if maas_tls:
+        cert, key, ca_bytes = maas_tls
+        server = args.directory / TLS_DIR
+        trust = args.directory / CA_DIR
+        server.mkdir()
+        trust.mkdir()
+        shutil.copyfile(cert, server / 'server.pem')
+        shutil.copyfile(key, server / 'server.key')
+        (trust / 'ca.pem').write_bytes(ca_bytes)
+        (args.directory / 'praxis-family').write_text(family + '\n')
+        maas_key_mount = f'Volume={server}:/etc/{MAAS_HOST}-tls:ro\n'
+        maas_ca_mount = f'Volume={trust / "ca.pem"}:/etc/{MAAS_HOST}-ca/ca.pem:ro\n'
+        # The pinned Praxis TLS client loads both its image CA file and the MaaS CA directory.
+        praxis_trust = (maas_ca_mount + 'Environment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt\n'
+                        + f'Environment=SSL_CERT_DIR=/etc/{MAAS_HOST}-ca\n')
+        metering_tls = {'MAAS_API_URL': maas_origin, 'MAAS_API_CA_FILE': f'/etc/{MAAS_HOST}-ca/ca.pem'}
     credential = ROOT / 'scripts/remote-gateway/credentials'
 
     def credentials(*options):
@@ -439,6 +473,11 @@ def main():
         maas_url = external_application_url(maas_url, ca_configured)
     m2m_secret = secrets.token_urlsafe(48)
     management_secret = secrets.token_urlsafe(48)
+    catalog_env = {}
+    if args.standalone_model_catalog:
+        catalog_secret = secrets.token_urlsafe(48)
+        (args.admin_directory / 'catalog-secret').write_text(catalog_secret + '\n')
+        catalog_env = {'MODEL_CATALOG_SOURCE': 'standalone-file', 'MODEL_CATALOG_API_SECRET': catalog_secret}
     if oidc_env:
         partner_secret = secrets.token_urlsafe(48)
         oidc_env['USER_MANAGEMENT_API_SECRET'] = partner_secret
@@ -455,70 +494,31 @@ def main():
         'WELCOME_DASHBOARD_URL': f'https://{args.hostname}:8443',
         'DEFAULT_KEY_EXPIRY_HOURS': '2160', 'MAX_KEY_EXPIRY_HOURS': '2160',
         'GATEWAY_MODELS_FILE': '/etc/gateway-catalog/models.json',
-        'KEY_SERVICE_URL': 'http://pricetag-maas:8080',
+        'KEY_SERVICE_URL': maas_origin,
         'KEY_SERVICE_USER_HEADER': 'X-MaaS-Username',
         'KEY_SERVICE_GROUPS_HEADER': 'X-MaaS-Group',
         'PARTNER_USER_KEY_GROUP': 'system:authenticated',
         'SUPERADMIN_USERS': 'admin', 'MONTHLY_TOKEN_QUOTA': '10000000000', 'TZ': 'UTC',
-        'MAAS_VALIDATE_URL': 'http://pricetag-maas:8080/internal/v1/api-keys/validate', **oidc_env})
+        'MAAS_VALIDATE_URL': validator_url, **oidc_env, **metering_tls, **catalog_env})
     if oidc_ca is not None:
         shutil.copyfile(oidc_ca, args.directory / 'oidc-ca.pem')
     (args.directory / 'm2m-secret').write_text(m2m_secret + '\n')
     maas_url = (maas_url if external_database else
                 f'postgres://maas:{maas_password}@pricetag-db:5432/maas?sslmode=disable')
-    # enmaas-api reads its runtime contract from DATABASE_URL plus the policy
-    # knobs below; PORT pins the plain-HTTP listener the loopback health
-    # checks and the gateway's MAAS_VALIDATE_URL expect. It creates no
-    # tables at startup, so start runs the idempotent app.migrate before the
-    # service. Metrics stay disabled to keep the prior exposure posture
-    # (nothing scraped the loopback port).
-    # Trust is network-scoped and deliberately wider than the previous
-    # per-peer restriction: enmaas-api honors X-MaaS-Username/X-MaaS-Group
-    # from any peer and offers no trusted-proxy restriction (verified
-    # against its published source), so every container on
-    # pricetag-private — the PostgreSQL, the gateway, the metering and
-    # the one-shot migration, not just the secret-holding gateway and
-    # metering the Ladas image's MAAS_TRUSTED_PROXY_CIDRS admitted — is
-    # trusted to speak the identity headers. The private network is the
-    # boundary: it belongs to this deployment's service account and the
-    # deployment attaches nothing else to it (keeping unrelated
-    # containers off the network is an operator responsibility), and the
-    # key-management API is reachable only there and on the host loopback
-    # (PublishPort=127.0.0.1:18086) — the gateway's 8443 is the sole
-    # externally exposed listener, so untrusted networks and public
-    # routes cannot reach it. Static addresses do not authenticate peers:
-    # compromising any peer container on pricetag-private can forge
-    # identity headers against enmaas-api without compromising the host
-    # service account; stronger service-to-service authentication is
-    # separate hardening work.
-    # Admin-group policy likewise moved off the MaaS: enmaas-api stores the
-    # X-MaaS-Group values pass-through (it only requires key creation to
-    # carry at least one group), and the metering — configured above with
-    # SUPERADMIN_USERS and the key-service headers — owns administrator
-    # authorization; maas-key's --admin-group default merely picks the
-    # group string that lands on the administrator key.
-    # DATABASE_URL can carry the external database credential, and
-    # enmaas-api reads it only from the environment (its published config
-    # has no *_FILE variant), so it lands in this env file — the same
-    # pattern the metering's own DATABASE_URL has always used. The
-    # recursive chown/chmod pass below gives the file 0640 root:praxis-svc,
-    # identical to the mode the previous image's maas-db-url secret file
-    # received on main: readable by root and by the service account whose
-    # user-manager reads EnvironmentFile (and which mounted that secret
-    # file before), and by no one else. The 0077 umask set at the top of
-    # main() means the file is born 0600 root:root inside a 0700 root:root
-    # tree — stricter than the final mode — and only widens to the service
-    # account in the same final pass that grants it the directory; the
-    # quadlet copy under /etc/containers/systemd/users never contains it.
-    # User=1001/UserNS=keep-id apply to the container process only:
-    # EnvironmentFile is read at start by the service account's manager
-    # and podman client (the group grant above is the only access the
-    # file ever needs), and the container-internal UID never opens host
-    # paths — with keep-id its host-side identity is the service account
-    # anyway.
-    env('maas.env', {'DATABASE_URL': maas_url, 'TENANT': 'models-as-a-service',
-                     'API_KEY_MAX_EXPIRATION_DAYS': '90', 'METRICS_ENABLED': 'false',
-                     'PORT': '8080'})
+    # The explicit EnMaaS profile skips Kubernetes clients and runs embedded
+    # schema migrations before serving. Private-network peers and host loopback
+    # remain privileged: identity headers are trusted, not mutually authenticated.
+    # MAAS_ADMIN_USERS must match Metering's administrative key-service identity;
+    # ordinary personal requests retain their owner's identity.
+    # The environment file is private root:service-group, like metering.env.
+    # Metrics are plaintext only inside the private container network; no host
+    # metrics port is published. Only the API has an SSH-management loopback port.
+    env('maas.env', {'DATABASE_URL': maas_url, 'TENANT_NAME': 'models-as-a-service',
+                     'MAAS_DEPLOYMENT_PROFILE': 'enmaas', 'MAAS_SUBSCRIPTION_MODE': 'standalone',
+                     'MAAS_ADMIN_USERS': 'admin', 'API_KEY_MAX_EXPIRATION_DAYS': '90',
+                     'ADDRESS': '0.0.0.0:8080', 'SECURE': 'false',
+                     'METRICS_SECURE': 'false', 'METRICS_PORT': '9000',
+                     **(server_tls() if maas_tls else {})})
     (args.directory / 'sample-users').write_text('yes\n' if args.sample_users else 'no\n')
     (args.directory / 'admin-directory').write_text(str(args.admin_directory) + '\n')
     (args.directory / 'management-secret').write_text(management_secret + '\n')
@@ -560,11 +560,11 @@ def main():
         'IP=10.77.0.10\n'
         'PublishPort=127.0.0.1:18086:8080\n'
         f'EnvironmentFile={args.directory}/maas.env\n'
-        + external_ca_mount + app, '1G')
+        + external_ca_mount + maas_key_mount + app, '1G')
     container('pricetag-metering', 'PriceTag metering and dashboards', application_dependency,
         f'Image={args.metering_image}\nPull=never\nNetworkAlias=pricetag-metering\n'
         f'EnvironmentFile={args.directory}/metering.env\nPublishPort=127.0.0.1:18087:8080\n'
-        + (f'AddHost={oidc_host}\n' if oidc_host is not None else '') +
+        + maas_ca_mount + (f'AddHost={oidc_host}\n' if oidc_host is not None else '') +
         f'Volume={args.directory}/catalog:/etc/gateway-catalog:ro\n' + external_ca_mount +
         (f'Volume={args.directory}/oidc-ca.pem:/etc/pricetag-oidc-ca.pem:ro\n' if oidc_ca is not None else '') + app, '2G',
         network='pricetag.network:ip=10.77.0.12')
@@ -576,14 +576,17 @@ def main():
         fixtures.mkdir()
         shutil.copyfile(ROOT / 'tests/common/provider.py', fixtures / 'provider.py')
         shutil.copyfile(ROOT / 'tests/pricetag/provider.py', fixtures / 'run.py')
+        if args.mock_profiles:
+            (fixtures / 'mock-profiles.json').write_text(json.dumps(document))
         container('pricetag-provider', 'Synthetic LLM for performance testing only', '',
             f'Image={PYTHON}\nVolume={fixtures}:/fixtures:ro\nEnvironment=MOCK_STREAM_DELAY=1\n' +
             ('Environment=MOCK_MANAGEMENT=1\n' if args.managed_mock else '') +
+            ('Environment=MOCK_PROFILES=1\n' if args.mock_profiles else '') +
             'Exec=python3 /fixtures/run.py\n' + app, '1G', network='pricetag-mock.network')
         dependencies += ' pricetag-provider.service'
     container('pricetag-gateway', 'Praxis HTTPS gateway with MaaS identity and USD budgets',
         'pricetag-metering.service pricetag-maas.service',
-        gateway_quadlet_body(args.praxis_image, provider_secrets, mount, args.mock_provider) + app,
+        gateway_quadlet_body(args.praxis_image, provider_secrets, mount, args.mock_provider) + praxis_trust + app,
         '1G', network='pricetag.network:ip=10.77.0.11')
     for path in [args.directory, *args.directory.rglob('*')]:
         os.chown(path, 0, owner.pw_gid)

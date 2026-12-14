@@ -37,7 +37,7 @@ def main():
     installer = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(installer)
     sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
-    from prepare import POSTGRES
+    from prepare import POSTGRES_ARCHES
 
     # Every installer image now lives in a public repository, so anonymous
     # pull evidence covers the complete released set, Praxis included.
@@ -45,7 +45,8 @@ def main():
         ('Praxis', installer.PRAXIS_IMAGE, installer.PRAXIS_REVISION),
         ('MaaS', installer.PUBLISHED_MAAS_IMAGE, installer.MAAS_COMMIT),
         ('PriceTag', installer.PUBLISHED_METERING_IMAGE, installer.METERING_COMMIT),
-        ('PostgreSQL', POSTGRES, None),
+        # This release check explicitly pulls amd64, even on an ARM workstation.
+        ('PostgreSQL', POSTGRES_ARCHES['x86_64'], None),
     )
     # Never use workstation or CI registry credentials for public-pull evidence.
     with tempfile.TemporaryDirectory(prefix='public-image-auth-') as directory:

@@ -44,11 +44,12 @@ def main():
 
     # Login/welcome and logout confirmation are deliberately public navigation.
     navigation = {'/', '/login', '/welcome', '/logout', '/me'}
-    protected = [p for p in gateway.DASHBOARD if p not in navigation]
+    protected = [p for p in [*gateway.DASHBOARD, *gateway.DASHBOARD_GET] if p not in navigation]
     protected += ['/api/v1/management/' + p for p in
                   ('users', 'budgets', 'prices', 'policy', 'keys')]
     protected += ['/me/keys/test-id', '/api/v1/me/keys/test-id', '/api/v1/admin/partner-users/test-id',
-                  '/api/v1/admin/pricing/reprice/test-id']
+                  '/api/v1/admin/pricing/reprice/test-id',
+                  '/api/v2/tenants/default/model-access/roles']
     for headers in ({}, spoof):
         for route in protected:
             code, _ = status(route, headers=headers)
@@ -57,8 +58,14 @@ def main():
             code, _ = status(route, 'POST', headers)
             assert code == 401, (route, code)
     print(f'PASS: {len(protected)} protected routes deny anonymous and spoofed identity access; inference requires keys')
+    # The admin key inventory is a GET-only read; a write and a key-id path
+    # are still outside the allowlist even though the collection is not.
+    for route, method in (('/api/v1/admin/keys', 'POST'), ('/api/v1/admin/keys/test-id', 'DELETE')):
+        code, _ = status(route, method, spoof)
+        assert code == 404, (method, route, code)
+    print('PASS: admin key inventory is read-only at the edge')
     for route in ('/api/v1/events', '/api/v1/customers/test', '/api/v1/users',
-                  '/api/v1/admin/keys', '/internal/v1/api-keys/validate', '/v1/api-keys',
+                  '/internal/v1/api-keys/validate', '/v1/api-keys',
                   '/metrics', '/health', '/ready', '/routing', '/api/v1/admin/config'):
         for method in ('GET', 'POST'):
             code, _ = status(route, method, spoof)

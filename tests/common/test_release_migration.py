@@ -1,5 +1,6 @@
 """Release references and migration instructions must agree across entry points."""
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -39,42 +40,64 @@ assert 'prepare' not in sys.modules
             with self.assertRaisesRegex(ValueError, 'amd64'):
                 images.verify_metadata({**metadata, 'Architecture': 'arm64'}, 'expected')
 
-    def test_publisher_and_installer_use_the_same_repositories_and_pinned_sources(self):
+    def test_installer_consumes_the_upstream_metering_image_and_ci_only_verifies_it(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/pricetag-images.yml').read_text())
-        job = workflow['jobs']['build-test-publish']
-        # This repository builds and publishes only the metering image; MaaS
-        # is published by the external enmaas-api pipeline, and the workflow
-        # pulls it straight from the installer's pin at run time.
+        job = workflow['jobs']['verify-metering-image']
+        # redhat-et/pricetag-metering publishes quay.io/redhat-et/pricetag-metering
+        # from its own pipeline; this repository consumes that image and must
+        # not build or publish a metering image of its own.
         image = installer.PUBLISHED_METERING_IMAGE
-        self.assertEqual(image.split('@')[0], job['env']['METERING_IMAGE'])
-        # Publication must precede switching the installer to the new digest.
-        # These pins can differ; published-images.py verifies the installer's
-        # digest against its own source revision, not the next build target.
+        self.assertEqual(image.split('@')[0], 'quay.io/redhat-et/pricetag-metering')
         self.assertRegex(installer.METERING_COMMIT, r'^[0-9a-f]{40}$')
-        self.assertRegex(job['env']['METERING_REVISION'], r'^[0-9a-f]{40}$')
         self.assertRegex(image, r'@sha256:[0-9a-f]{64}$')
-        self.assertIn(image, (ROOT / 'docs/quickstarts/remote-gateway-pricetag/manual.md').read_text())
-        # The external MaaS image must still be a digest pin documented in the
-        # manual and exercised by the workflow's component test.
+        # The pin is recorded in the retained development notes; the user guide
+        # that also lists it is published from redhat-et/enmaas-docs.
+        metering_digest = image.split('@sha256:')[1]
+        self.assertIn(metering_digest[:8],
+                      (ROOT / 'docs/development/image-repo-correlation.md').read_text())
+        # No publisher, no build and no registry credentials may remain here.
+        serialized = json.dumps(job)
+        for forbidden in ('QUAY_TOKEN', 'QUAY_USERNAME', 'podman push', 'build-metering',
+                          'secure-single-server-pricetag-metering'):
+            self.assertNotIn(forbidden, serialized)
+        self.assertNotIn('environment', job)
+        # The external MaaS image must still be a digest pin recorded in the
+        # retained development notes and exercised by the workflow's component test.
         self.assertRegex(installer.PUBLISHED_MAAS_IMAGE, r'@sha256:[0-9a-f]{64}$')
-        self.assertIn(installer.PUBLISHED_MAAS_IMAGE,
-                      (ROOT / 'docs/quickstarts/remote-gateway-pricetag/manual.md').read_text())
-        self.assertNotIn('MAAS_IMAGE', job['env'])
+        self.assertIn(installer.PUBLISHED_MAAS_IMAGE.split('@sha256:')[1][:8],
+                      (ROOT / 'docs/development/maas-api.md').read_text())
+        self.assertNotIn('MAAS_IMAGE', job.get('env', {}))
         test_step = next(step for step in job['steps'] if 'component-images.py' in str(step))
-        # The workflow pins the digest visibly, compares it textually with
-        # the installer constant, and runs the component test on exactly
-        # that reference — no repository Python is imported to check the pin.
-        # Assert on the raw run block: the dict repr escapes the quotes the
-        # textual comparison is required to carry.
+        # CI reads the installer's immutable pins without importing it, so
+        # future digest refreshes never need to edit workflow definitions.
         run_block = test_step['run']
-        self.assertIn(installer.PUBLISHED_MAAS_IMAGE, run_block)
-        self.assertIn("grep -qF \"PUBLISHED_MAAS_IMAGE = '$maas'\"", run_block)
+        self.assertIn('python3 scripts/ci/image_ref.py PUBLISHED_MAAS_IMAGE', run_block)
+        self.assertIn('python3 scripts/ci/image_ref.py PUBLISHED_METERING_IMAGE', run_block)
+        self.assertNotIn('maas=quay.io/', run_block)
         self.assertIn('--maas-image "$maas"', run_block)
-        publish = next(step for step in job['steps'] if step.get('name') == 'Publish tested metering image')
-        for condition in (job['environment'], publish['if']):
-            self.assertIn("github.repository == 'redhat-et/enmaas-mini'", condition)
-            self.assertIn("github.ref == 'refs/heads/main'", condition)
-            self.assertIn("github.event_name != 'pull_request'", condition)
+        self.assertIn('--metering-image "$metering"', run_block)
+        # The pinned PriceTag revision rejects unverified private HTTP MaaS
+        # validation, so the component test must exercise verified HTTPS.
+        self.assertIn('--maas-tls', run_block)
+
+    def test_maas_release_contract_and_demo_use_installer_digest(self):
+        for name in ('pricetag-demo.yml', 'pricetag-images.yml'):
+            with self.subTest(workflow=name):
+                document = yaml.safe_load((ROOT / '.github/workflows' / name).read_text())
+                steps = next(iter(document['jobs'].values()))['steps']
+                contract = next(step['run'] for step in steps
+                                if 'maas-contract.py' in step.get('run', ''))
+                self.assertIn('python3 scripts/ci/image_ref.py PUBLISHED_MAAS_IMAGE', contract)
+                self.assertIn('maas-contract.py --image "$maas"', contract)
+                self.assertIn('--report "$RUNNER_TEMP/maas-contract.json"', contract)
+                serialized = json.dumps(steps)
+                self.assertNotIn('build-maas', serialized)
+                self.assertNotIn('localhost/maas:', serialized)
+                consumer = next(step['run'] for step in steps
+                                if any(script in step.get('run', '') for script in
+                                       ('python3 tests/pricetag/container-demo.py', 'component-images.py --maas-image')))
+                self.assertIn('python3 scripts/ci/image_ref.py PUBLISHED_MAAS_IMAGE', consumer)
+                self.assertIn('--maas-image "$maas"', consumer)
 
     def test_aws_clone_enters_the_created_directory(self):
         source = (ROOT / 'docs/testing/aws-pricetag.md').read_text()

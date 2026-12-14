@@ -38,7 +38,7 @@ reviewed PriceTag source prices live in `configs/pricetag/`.
 
 The gateway uses PriceTag's USD balance policy as its spending limit and retains
 the 10-billion monthly token safety gate. It does not configure Praxis'
-`token_rate_limit` filter. Missing prices use [fallback estimates](../quickstarts/remote-gateway-pricetag/pricing.md#missing-price-fallback);
+`token_rate_limit` filter. Missing prices use [fallback estimates](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/pricing.md#missing-price-fallback);
 review or set rates before enabling real traffic. Admission fails closed when the balance service is unavailable. The
 metering service caches quota decisions for 15 seconds, so a request burst can
 continue on a previously allowed balance after spend crosses the limit. The
@@ -47,18 +47,17 @@ admission threshold with a bounded stale-decision window, not an exact spend
 ceiling. See the [quota probe results](pricetag-perf.md#usd-quota-probe).
 
 For component responsibilities, request flows and Kubernetes/OpenShift differences,
-see the [quickstart architecture](../quickstarts/remote-gateway-pricetag/architecture.md).
+see the [quickstart architecture](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/architecture.md).
 
 ## Network and service boundary
 
 Only TCP 8443 is published publicly. The MaaS API binds to a host loopback
 port for SSH administration and trusts identity headers from any peer that can
 reach it — host loopback and every container attached to `pricetag-private`.
-The pinned `enmaas-api` image does not enforce source CIDRs itself, so the
+The Go EnMaaS-profile image does not enforce source CIDRs itself, so the
 private network topology is the trust boundary: startup assigns the three
 application containers fixed `/32` addresses on `pricetag-private` (PostgreSQL
-joins dynamically, and `start` runs short-lived migration and verification
-one-shots on a reserved address) and excludes unrelated containers from the
+joins dynamically) and excludes unrelated containers from the
 address selection. PostgreSQL has no host port. PriceTag also publishes port 18087 on host loopback
 for SSH management; its admission/reporting endpoints have no public gateway route. PriceTag's M2M
 bearer check is enabled; Praxis reads its matching token from a Podman secret
@@ -80,11 +79,29 @@ are independent. Revoking a MaaS key prevents later validation, while an
 already established browser cookie may remain valid until it expires. The pinned demo image supports administrator, personal and manager dashboards.
 Personal views are identity-scoped; manager views are limited to the reporting
 subtree. Suspending an identity blocks its sessions and inference. See
-[users and keys](../quickstarts/remote-gateway-pricetag/users.md#limits) for offboarding limits.
+[users and keys](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/users.md#limits) for offboarding limits.
+
+## Configured model discovery through PriceTag
+
+When the selected PriceTag image declares standalone catalog support, the
+installer configures the existing read-only catalog projection and creates a
+separate bearer in `/root/pricetag-admin/catalog-secret` (mode `0600`). The
+bearer is for `GET /api/v1/models` on the loopback PriceTag service
+(`127.0.0.1:18087`). Supply it through the CLI's `ENMAAS_TOKEN` environment
+when running `enmaas models list` against that service. Use the protected
+local operator session or an SSH tunnel for remote access.
+
+The endpoint reports configured model IDs and logical providers. Praxis
+provides gateway discovery, and the PriceTag admin catalog shows upstream
+targets. Images without the `io.enmaas.pricetag.model-catalog-source=standalone-file`
+label follow the existing installation path.
+
+Catalog support and [private MaaS HTTPS](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/manual.md#private-maas-https) can be
+enabled together when the selected PriceTag image supports both.
 
 ## Deploy and test
 
-Use the [AWS-to-RHEL runbook](../quickstarts/remote-gateway-pricetag/README.md) for fresh real and performance
+Use the [AWS-to-RHEL runbook](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md) for fresh real and performance
 hosts. It covers VM launch, source transfer, image builds, Quadlet setup,
 provider configuration, key/budget provisioning, browser login and OpenCode.
 The performance VM uses a synthetic provider and a separate MaaS issuer/database.
@@ -98,11 +115,11 @@ ledger and backups; define and test a retention policy before long-lived use.
 
 ## Current implementation dependencies
 
-- The pinned MaaS image is the published `quay.io/redhat-et/enmaas-api`
-  key-validation service: it reuses the maas-api `api_keys` schema, key format
-  and header contract, and runs cluster-free. It creates no tables at runtime;
-  the installer runs its idempotent schema migration before startup. Published
-  images are described in [image options](../quickstarts/remote-gateway-pricetag/images.md).
+- The pinned MaaS image is `quay.io/redhat-et/enmaas-api` from the
+  [public Go source](https://github.com/redhat-et/maas-api). The EnMaaS profile
+  runs cluster-free and applies embedded schema migrations before serving.
+  Startup verifies schema/index validity and owner-scoped bulk revocation. Published
+  images are described in [image options](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/images.md).
 - Praxis must contain ET `api_key_auth` and the reviewed external-metering
   integration. The published `quay.io/redhat-et/praxis-ai` image must be pinned by digest.
 - The PriceTag image includes fork changes for scoped dashboards and management.

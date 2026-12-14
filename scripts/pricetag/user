@@ -21,7 +21,8 @@ def main():
     p.add_argument('--rotate', action='store_true', help='replace the same named MaaS key')
     p.add_argument('--output', type=Path, help='new private path for the one-time MaaS key')
     p.add_argument('--no-key', action='store_true', help='create/update the PriceTag identity and budget without issuing or rotating a key')
-    p.add_argument('--maas-url', default='http://127.0.0.1:18086')
+    p.add_argument('--maas-url', help='override the prepared MaaS origin')
+    p.add_argument('--maas-ca', type=Path, help='CA bundle for an explicit MaaS HTTPS origin')
     p.add_argument('--key-lifetime', default='90d')
     args = p.parse_args()
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}', args.subject):
@@ -41,7 +42,11 @@ def main():
     command = [sys.executable, str(ROOT / 'scripts/pricetag/maas-key'),
         'rotate' if args.rotate else 'create', '--subject', args.subject,
         '--name', 'inference', '--expires-in', args.key_lifetime,
-        '--url', args.maas_url, '--output', str(args.output)]
+        '--output', str(args.output)]
+    if args.maas_url:
+        command += ['--url', args.maas_url]
+    if args.maas_ca:
+        command += ['--ca', str(args.maas_ca)]
     if args.subject == 'admin':
         command.append('--admin')
     if not args.no_key:

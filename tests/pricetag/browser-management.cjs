@@ -100,12 +100,15 @@ async function done(page, action) {
     assert.deepEqual(statuses, [403, 403, 403, 403]);
     await account.refresh(user);
     assert.ok(await user.locator('#key-rows button').count(), 'issued key absent from personal list');
-    const personal=await account.create(user,'demo-personal-key','1d');
+    // Unique per run: the onboarding subject is a fixed name, so a previous
+    // run's revoked key must not collide with this row lookup.
+    const personalName='demo-personal-key-'+Date.now();
+    const personal=await account.create(user,personalName,'720h');
     assert.ok(personal.key,'personal key missing');
     await account.refresh(user);await account.revoke(user,personal.id);
-    await user.locator('#key-state').selectOption('revoked');
-    const row=user.locator('#key-rows tr[data-key-id="'+personal.id+'"]');
-    await row.waitFor();assert.equal(await row.locator('.pill').textContent(),'revoked');
+    const row=user.locator('#key-rows tr').filter({hasText:personalName});
+    await row.waitFor();assert.equal(await row.count(),1);
+    assert.equal(await row.locator('.pill').textContent(),'revoked');
     await userContext.close();
     await adminContext.close();
     console.log('PASS: UI user onboarding, budget save, finite-key issuance/login, role isolation, own-key creation and revocation');

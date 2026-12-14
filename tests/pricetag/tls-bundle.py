@@ -67,6 +67,16 @@ class Bundle(unittest.TestCase):
         with self.assertRaises(ValueError):
             tls_bundle.validate(self.bundle, '192.0.2.10')
 
+    def test_rejects_certificate_without_required_remaining_lifetime(self):
+        issuer = self.root / 'issuer'
+        subprocess.run(['openssl', 'x509', '-req', '-in', str(issuer / 'server.csr'),
+                        '-CA', str(issuer / 'ca.pem'), '-CAkey', str(issuer / 'ca-key.pem'),
+                        '-set_serial', '42', '-days', '0', '-extfile', str(issuer / 'server.cnf'),
+                        '-out', str(self.bundle / 'server.pem')],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        with self.assertRaises(ValueError):
+            tls_bundle.validate(self.bundle, '192.0.2.10')
+
 
 if __name__ == '__main__':
     unittest.main()

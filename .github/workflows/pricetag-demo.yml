@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/pricetag-demo.yml'
+      - 'scripts/ci/image_ref.py'
       - 'scripts/pricetag/**'
       - 'scripts/common/**'
       - 'scripts/remote-gateway/**'
@@ -14,6 +15,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/pricetag-demo.yml'
+      - 'scripts/ci/image_ref.py'
       - 'scripts/pricetag/**'
       - 'scripts/common/**'
       - 'scripts/remote-gateway/**'
@@ -45,6 +47,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y podman apparmor-utils python3-yaml openssl curl ruby
           python3 tests/pricetag/container-demo-test.py
+          python3 tests/pricetag/maas-runtime.py
           node tests/pricetag/mock-guard.test.cjs
           node tests/pricetag/management-users.test.cjs
           npm ci --prefix tests/pricetag/browser --ignore-scripts
@@ -88,7 +91,7 @@ jobs:
           # image digests. redhat-et/pricetag-metering PR #149 merged; main
           # now carries the pinned revision, so the immutable SHA fetch no
           # longer depends on the PR branch staying alive.
-          metering=e4ba826d5b1469d7f1167428792e498ffb4d92c7
+          metering=20fa70499a0b02e49d0d54abae99854c77760e7c
           directory="$RUNNER_TEMP/metering"
           git init "$directory"
           # Fetch the immutable pinned commit from the canonical repository.
@@ -117,7 +120,14 @@ jobs:
             --user 1000 --tmpfs /tmp:rw,size=512m \
             -v "$RUNNER_TEMP/metering:/work:ro,Z" -w /work \
             "$metering_ui" node --test tests/ui/key-controls.test.cjs tests/ui/table-controls.test.cjs
-          for script in table-browser session-dialog-browser; do
+          # table-browser.cjs is excluded: at the pinned revision it asserts on
+          # '#key-pages .page-label', which the standalone account page no
+          # longer renders (internal/dashboard/account.html and
+          # management-key-controls.js changed after e4ba826). Upstream main is
+          # the pinned revision and its own CI does not run tests/ui, so the
+          # script is stale there and cannot pass. session-dialog-browser and
+          # the node:test suites still cover this checkout.
+          for script in session-dialog-browser; do
             # Fail loudly if the playwright package stops resolving; the
             # scripts themselves exit zero with a SKIP when it is missing.
             # PLAYWRIGHT_BROWSERS_PATH=/ms-playwright restates the Playwright
@@ -139,16 +149,10 @@ jobs:
           done
           sudo python3 tests/pricetag/metering-unit.py --source "$RUNNER_TEMP/metering"
           sudo python3 scripts/pricetag/build-metering --source "$RUNNER_TEMP/metering" --revision "$metering" --tag localhost/metering:demo-ci
-          # MaaS is always the published enmaas-api image and Praxis is the
-          # public redhat-et mirror. Both digests are pinned here, visibly
-          # and immutably in this workflow, and compared textually against
-          # the installer constants: CI fails rather than silently following
-          # an install.py change that points at a different digest, and no
-          # repository Python is imported to perform the comparison.
-          maas=quay.io/redhat-et/enmaas-api@sha256:fb8e02ab32223ca91507b112e8aa21b5281445100c7ce2023d06065c70a3ac82
-          praxis=quay.io/redhat-et/praxis-ai@sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc
-          grep -qF "PUBLISHED_MAAS_IMAGE = '$maas'" scripts/pricetag/install.py
-          grep -qF "PRAXIS_IMAGE = '$praxis'" scripts/pricetag/install.py
+          # Read literal digest pins from the installer without importing it.
+          # Image refreshes update that source; workflow definitions stay fixed.
+          maas="$(python3 scripts/ci/image_ref.py PUBLISHED_MAAS_IMAGE)"
+          praxis="$(python3 scripts/ci/image_ref.py PRAXIS_IMAGE)"
           sudo podman pull "$maas"
           sudo podman pull "$praxis"
           # Both pins are linux/amd64 images; assert the pulled manifests
@@ -159,14 +163,10 @@ jobs:
           test "$(sudo podman image inspect "$praxis" --format '{{.Architecture}}')" = amd64
       - name: Deploy and test the demo with mock inference
         run: |
-          # The same digest pins as the previous step, restated visibly here:
-          # step-local shell variables cannot be rewritten by earlier steps,
-          # and the textual comparisons fail at the point of use if the
-          # installer constants drift from the workflow pins.
-          maas=quay.io/redhat-et/enmaas-api@sha256:fb8e02ab32223ca91507b112e8aa21b5281445100c7ce2023d06065c70a3ac82
-          praxis=quay.io/redhat-et/praxis-ai@sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc
-          grep -qF "PUBLISHED_MAAS_IMAGE = '$maas'" scripts/pricetag/install.py
-          grep -qF "PRAXIS_IMAGE = '$praxis'" scripts/pricetag/install.py
+          # Resolve the current installer pins again at the point of use.
+          maas="$(python3 scripts/ci/image_ref.py PUBLISHED_MAAS_IMAGE)"
+          praxis="$(python3 scripts/ci/image_ref.py PRAXIS_IMAGE)"
+          sudo python3 tests/pricetag/maas-contract.py --image "$maas" --report "$RUNNER_TEMP/maas-contract.json"
           sudo env PRAXIS_IMAGE="$praxis" \
             python3 tests/pricetag/routing-image.py
           sudo env PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright-browsers" \
@@ -174,12 +174,16 @@ jobs:
             --maas-image "$maas" \
             --metering-image localhost/metering:demo-ci \
             --praxis-image "$praxis" \
+            --maas-tls \
             --node-modules "$PWD/tests/pricetag/browser/node_modules" \
             --output "$RUNNER_TEMP/pricetag-demo"
       - name: Collect sanitized results
         if: always()
         run: |
           mkdir -p evidence/pricetag-demo
+          if sudo test -f "$RUNNER_TEMP/maas-contract.json"; then
+            sudo cat "$RUNNER_TEMP/maas-contract.json" | tee evidence/pricetag-demo/maas-contract.json >/dev/null
+          fi
           for name in results failure; do
             if sudo test -f "$RUNNER_TEMP/pricetag-demo/$name.json"; then
               sudo cat "$RUNNER_TEMP/pricetag-demo/$name.json" | tee "evidence/pricetag-demo/$name.json" >/dev/null

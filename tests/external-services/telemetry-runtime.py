@@ -124,7 +124,15 @@ def command(*args,input=None,timeout=60):
         if args[:1]==('run',) and name_is_client(args):
             for line in result.stdout.decode(errors='replace').splitlines():
                 if line.startswith(('CHECK: ','PASS: ')):print(line,flush=True)
-        raise RuntimeError('Telemetry fixture operation failed; other output suppressed')
+            perses=args[args.index('--name')+1].removesuffix('-client')+'-perses'
+            try:
+                state=subprocess.run(['podman','inspect','--format','{{.State.OOMKilled}}',perses],
+                                     capture_output=True,timeout=5)
+            except (OSError,subprocess.TimeoutExpired):pass
+            else:
+                if state.returncode==0 and state.stdout.strip()==b'true':
+                    raise RuntimeError('Telemetry fixture client failed; Podman reports Perses was OOM-killed')
+        raise RuntimeError(f'Telemetry fixture operation failed (exit {result.returncode}); other output suppressed')
     return result.stdout
 
 
@@ -195,6 +203,7 @@ def main(browser=False):
         files['payloads.json']=json.dumps(payloads).encode()
         files['dashboard-index.json']=json.dumps(list(privacy.obs.lab.monitoring.all_dashboards().values())).encode()
         files['probe.py']=CLIENT.encode()
+        failed=False
         try:
             command('network','create','--internal','--label','io.enmaas.test-lab=transport',name)
             network=True
@@ -212,7 +221,8 @@ def main(browser=False):
             options=['--pull=never','--pod',name,'--read-only','--cap-drop','all',
                      '--security-opt','no-new-privileges','--pids-limit','128']
             components=(
-                ('perses',['perses.yaml'],['--config=/lab/perses.yaml'],'/perses','256m'),
+                # Match the observability host's memory budget for bundled plugins and dashboards.
+                ('perses',['perses.yaml'],['--config=/lab/perses.yaml'],'/perses','512m'),
                 ('prometheus',['prometheus.yaml','monitoring-rules.yaml'],['--config.file=/lab/prometheus.yaml','--storage.tsdb.path=/prometheus'],'/prometheus','256m'),
                 ('loki',['loki.yaml'],['-config.file=/lab/loki.yaml'],'/loki','384m'),
                 ('tempo',['tempo.yaml'],['-config.file=/lab/tempo.yaml'],'/var/tempo','512m'),
@@ -245,7 +255,14 @@ def main(browser=False):
                 index=root/'dashboard-index.json';index.write_bytes(files['dashboard-index.json'])
                 subprocess.run(browser_command(details['InfraContainerID'], namespace, index,
                     HERE.parents[1]/'.state/monitoring-browser'),check=True,timeout=240)
-        finally:cleanup(name,created,pod,network)
+        except BaseException:
+            failed=True
+            raise
+        finally:
+            try:cleanup(name,created,pod,network)
+            except RuntimeError as error:
+                if not failed:raise
+                print(error,file=sys.stderr,flush=True)
     print('PASS: disposable telemetry pod and secrets removed; no persistent volumes')
 
 

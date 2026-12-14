@@ -15,6 +15,7 @@ elif [[ "$#" != 0 ]]; then
 fi
 [[ -f "${DEPLOY_DIR}/bootstrap.json" ]] || die 'run scripts/pricetag/prepare.py first'
 [[ -s "${DEPLOY_DIR}/m2m-secret" ]] || die 'MaaS/PriceTag shared secret is missing; prepare a fresh deployment'
+python3 "${SCRIPT_DIR}/maas-ready.py" --check-transport
 uid="$(service_uid)"
 units="/etc/containers/systemd/users/${uid}"
 install -d -m 0755 "${units}"
@@ -46,7 +47,7 @@ else
   # Starting the database unit transitively starts pricetag-network.service:
   # the quadlet generator wires every Network= reference into the container
   # unit's dependencies, so the private network exists for the inspect and
-  # the migration one-shot below.
+  # application startup below.
   as_service systemctl --user start pricetag-db.service
   ready=0
   for ((attempt=0; attempt<60; attempt++)); do
@@ -58,12 +59,11 @@ else
   done
   [[ "${ready}" == 1 ]] || die 'PostgreSQL did not become ready'
 fi
-# Wait out — never kill — a migration one-shot left running by an
-# interrupted prior start: CREATE INDEX CONCURRENTLY cannot be interrupted
+# Wait out — never kill — a legacy Python migration one-shot left running by
+# an interrupted prior start: CREATE INDEX CONCURRENTLY cannot be interrupted
 # mid-run without risking an invalid index, and a legitimate build can
 # outlast any bound on a large or busy database. A running leftover is
-# allowed to finish — its advisory lock then serializes this start's own
-# migration — and the ten-minute bound stops only this start attempt,
+# allowed to finish before starting the Go service. The ten-minute bound stops only this start attempt,
 # loudly, leaving the container untouched for the operator to watch to
 # completion. Exited leftovers hold no lease and are simply removed.
 if as_service podman container exists pricetag-migrate; then
@@ -106,8 +106,6 @@ printf '%s' "${service_addresses}" | python3 "${SCRIPT_DIR}/private-network.py" 
   "${units}/pricetag-maas.container" "${units}/pricetag-gateway.container" \
   "${units}/pricetag-metering.container" ||
   die 'could not assign fixed private addresses to the MaaS, gateway and metering containers'
-migrate_address="$(printf '%s' "${service_addresses}" | python3 -c 'import json, sys; print(json.load(sys.stdin)["migrate"])')" ||
-  die 'could not select a private address for the MaaS schema migration'
 as_service systemctl --user daemon-reload
 if [[ "${external_database}" == 1 ]]; then
   python3 "${SCRIPT_DIR}/external-database" check ||
@@ -128,80 +126,42 @@ else
     install -m 0600 /dev/null "${DEPLOY_DIR}/postgres-bootstrap.done"
   fi
 fi
-# enmaas-api creates no tables at runtime: run its idempotent, advisory-locked
-# migration as the service account before the API starts. The quadlet image
-# reference is an immutable local ID, and the env file carries DATABASE_URL
-# (with sslrootcert for verify-full external databases); database readiness
-# is already established above. The image starts the API through CMD (no
-# ENTRYPOINT), so the migration is a plain command override; --workdir pins
-# the image's /srv/enmaas-api layout and PYTHONDONTWRITEBYTECODE=1 states
-# the no-writes contract. The one-shot carries a stable name so the wait-out
-# above can target it across starts. The explicit --ip address is disjoint
-# from the service units' static addresses, so a container left behind by a
-# failed cleanup cannot block them, and the run itself is the atomic claim —
-# netavark rejects an address taken in between with a loud IPAM error.
-maas_image="$(sed -n 's/^Image=//p' "${units}/pricetag-maas.container" | head -n 1)"
-[[ -n "${maas_image}" ]] || die 'could not read the MaaS image from the prepared quadlet'
-maas_ca_mount=()
-if [[ -f "${DEPLOY_DIR}/external-ca.crt" ]]; then
-  maas_ca_mount=(-v "${DEPLOY_DIR}/external-ca.crt:/etc/pricetag-external-ca.crt:ro")
-fi
-# Match pricetag-maas.container's hardening and keep-id user namespace so the
-# one-shots run read-only with no capabilities and container UID/GID 1001 map
-# to the service account (required to read 0640 root:praxis-svc external-ca.crt).
-maas_oneshot_opts=(
-  --rm --pull=never --read-only --cap-drop all --security-opt no-new-privileges
-  --user 1001:1001 --userns 'keep-id:uid=1001,gid=1001'
-  --network pricetag-private --ip "${migrate_address}"
-  --workdir /srv/enmaas-api -e PYTHONDONTWRITEBYTECODE=1
-  --env-file "${DEPLOY_DIR}/maas.env" "${maas_ca_mount[@]}"
-)
-as_service podman run --name pricetag-migrate "${maas_oneshot_opts[@]}" \
-  "${maas_image}" python -m app.migrate ||
-  die 'MaaS schema migration failed'
-# The migration's CREATE INDEX CONCURRENTLY IF NOT EXISTS cannot repair an
-# index left invalid by an interrupted build — the rerun finds the catalog
-# entry and skips it. An invalid index is ignored by the planner, so
-# queries stay correct while labels lookups silently lose their index.
-# Verify the end state through the same image, network, address and
-# credentials the migration itself used, before the service starts; the
-# check fails closed, and REINDEX INDEX CONCURRENTLY repairs the index.
-# The address reuse is safe — the sequential --rm run above released its
-# claim before returning. The check carries its own stable name so the
-# removal above can clear a leftover from an interrupted start; it is
-# read-only, so unlike the migration it needs no wait-out.
-as_service podman run --name pricetag-verify "${maas_oneshot_opts[@]}" "${maas_image}" \
-  python -c 'import os, psycopg
-with psycopg.connect(os.environ["DATABASE_URL"]) as connection:
-    row = connection.execute("SELECT i.indisvalid FROM pg_index i"
-                             " JOIN pg_class c ON i.indexrelid = c.oid"
-                             " JOIN pg_namespace n ON n.oid = c.relnamespace"
-                             " WHERE n.nspname = current_schema() AND c.relname = %s",
-                             ("idx_api_keys_labels_gin",)).fetchone()
-if row is None or not row[0]:
-    raise SystemExit("idx_api_keys_labels_gin is missing or invalid after the"
-                     " migration; REINDEX INDEX CONCURRENTLY"
-                     " idx_api_keys_labels_gin repairs it")' ||
-  die 'MaaS schema verification failed'
+# Serialize overlapping start runs: without a lock two runs can both read a
+# stopped MaaS service and each restart it, the second one terminating a
+# migration the first one just started. The lock is taken before the state
+# read below and held until this run exits, so a losing run stops without
+# touching the service. It needs its own file because install.py calls this
+# script while holding /run/pricetag-installer.lock.
+require_command flock
+exec 8>/run/pricetag-start.lock
+flock -n 8 || die 'another PriceTag start is running'
+# The Go EnMaaS profile applies its embedded migrations before serving.
+# A failed readiness check leaves the service running for diagnosis; never
+# kill a live index build automatically.
+maas_state="$(as_service systemctl --user show pricetag-maas.service --property=ActiveState --value)" ||
+  die 'could not inspect the existing MaaS service'
+case "${maas_state}" in
+  active|activating|reloading)
+    # A previous invocation may still be migrating. Wait for its configured listener
+    # before replacing it; a timeout must not interrupt that migration.
+    python3 "${SCRIPT_DIR}/maas-ready.py" --health-only ;;
+  inactive|failed) ;;
+  *) die 'MaaS service is changing state; inspect it before retrying' ;;
+esac
 as_service systemctl --user restart pricetag-maas.service
-python3 - <<'PY'
-import time, urllib.request
-for attempt in range(60):
-    try:
-        with urllib.request.urlopen("http://127.0.0.1:18086/health", timeout=2) as r:
-            if r.status == 200:
-                break
-    except OSError:
-        pass
-    time.sleep(1)
-else:
-    raise SystemExit("MaaS API did not become ready")
-PY
+python3 "${SCRIPT_DIR}/maas-ready.py"
+if [[ "${external_database}" == 1 ]]; then
+  python3 "${SCRIPT_DIR}/external-database" maas-schema || die 'MaaS schema verification failed'
+else
+  schema_sql="$(python3 "${SCRIPT_DIR}/maas-ready.py" --schema-sql)"
+  schema_valid="$(as_service podman exec pricetag-db psql -X -qAt -U maas -d maas -v ON_ERROR_STOP=1 -c "${schema_sql}")"
+  [[ "${schema_valid}" == t ]] || die 'MaaS schema or labels index is missing/invalid; inspect migrations before retrying'
+fi
 admin_dir="$(<"${DEPLOY_DIR}/admin-directory")"
 install -d -m 0700 "${admin_dir}"
 if [[ ! -f "${admin_dir}/admin.key" ]]; then
   python3 "${SCRIPT_DIR}/maas-key" create --subject admin --admin --name admin \
-    --url http://127.0.0.1:18086 --output "${admin_dir}/admin.key"
+    --output "${admin_dir}/admin.key"
 fi
 as_service systemctl --user restart pricetag-metering.service
 as_service podman run --rm --network pricetag-private "${PROBE_IMAGE}" python3 -c '

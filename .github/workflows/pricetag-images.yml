@@ -1,19 +1,33 @@
-name: Build standalone PriceTag metering image
+name: Verify published PriceTag metering image
 
 on:
   pull_request:
     paths:
       - .github/workflows/pricetag-images.yml
-      - configs/pricetag/Containerfile.metering
-      - scripts/pricetag/build-metering
+      - scripts/ci/image_ref.py
+      - scripts/pricetag/install.py
+      - scripts/pricetag/maas-key
+      - scripts/pricetag/maas-ready.py
+      - scripts/pricetag/maas_transport.py
+      - tests/pricetag/component-images-tls.py
       - tests/pricetag/component-images.py
+      - tests/pricetag/maas-contract.py
+      - tests/pricetag/maas_tls_fixture.py
+      - tests/pricetag/published-images.py
   push:
     branches: [main]
     paths:
       - .github/workflows/pricetag-images.yml
-      - configs/pricetag/Containerfile.metering
-      - scripts/pricetag/build-metering
+      - scripts/ci/image_ref.py
+      - scripts/pricetag/install.py
+      - scripts/pricetag/maas-key
+      - scripts/pricetag/maas-ready.py
+      - scripts/pricetag/maas_transport.py
+      - tests/pricetag/component-images-tls.py
       - tests/pricetag/component-images.py
+      - tests/pricetag/maas-contract.py
+      - tests/pricetag/maas_tls_fixture.py
+      - tests/pricetag/published-images.py
   workflow_dispatch:
 
 permissions:
@@ -24,80 +38,56 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-test-publish:
+  verify-metering-image:
     runs-on: ubuntu-24.04
-    # Quay credentials are environment secrets, as in the bootc publisher.
-    environment: ${{ github.repository == 'redhat-et/enmaas-mini' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && 'bootc-image-main' || 'bootc-image-pr' }}
+    # No registry credentials and no publication: redhat-et/pricetag-metering
+    # publishes quay.io/redhat-et/pricetag-metering from its own pipeline, so
+    # this repository only verifies the installer's immutable pin. MaaS is
+    # published by the external enmaas-api pipeline.
     timeout-minutes: 60
-    env:
-      # Metering builds from the pinned revision of redhat-et/pricetag-metering;
-      # main has carried it since PR #149 merged. MaaS is no longer built here:
-      # the installer pins the published quay.io/redhat-et/enmaas-api image.
-      METERING_REVISION: e4ba826d5b1469d7f1167428792e498ffb4d92c7
-      METERING_IMAGE: quay.io/redhat-et/secure-single-server-pricetag-metering
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Install build tools
+      - name: Install test tools
         run: |
           sudo apt-get update
           sudo apt-get install -y podman python3
-      - name: Fetch pinned metering source
+      - name: Verify anonymous pulls and provenance of the released image set
         shell: bash
         run: |
           set -euo pipefail
-          directory="${RUNNER_TEMP}/metering-source"
-          git init "$directory"
-          # Fetch the immutable pinned commit from the canonical repository;
-          # main has carried it since PR #149 merged.
-          git -C "$directory" remote add origin https://github.com/redhat-et/pricetag-metering.git
-          if ! git -C "$directory" fetch --depth=1 origin "$METERING_REVISION"; then
-            echo "::error::metering revision $METERING_REVISION is not reachable in redhat-et/pricetag-metering; update the pin to a commit carried by main or the PR branch" >&2
-            exit 1
-          fi
-          git -C "$directory" checkout --detach FETCH_HEAD
-          test "$(git -C "$directory" rev-parse HEAD)" = "$METERING_REVISION"
-      - name: Build pinned amd64 metering image
+          sudo python3 tests/pricetag/published-images.py --engine podman
+      - name: Test the pinned metering image with the pinned MaaS image and PostgreSQL
         run: |
           set -euo pipefail
-          sudo python3 scripts/pricetag/build-metering --source "${RUNNER_TEMP}/metering-source" \
-            --platform linux/amd64 --revision "$METERING_REVISION" --tag localhost/metering:ci
-          test "$(sudo podman image inspect localhost/metering:ci --format '{{index .Labels "org.opencontainers.image.revision"}}')" = "$METERING_REVISION"
-          test "$(sudo podman image inspect localhost/metering:ci --format '{{.Architecture}}')" = amd64
-      - name: Test the metering image with the pinned MaaS image and PostgreSQL
-        run: |
-          set -euo pipefail
-          # The MaaS digest is pinned visibly in this workflow and compared
-          # textually against the installer constant — no repository Python
-          # is imported — so CI fails rather than silently following an
-          # install.py change that points at a different digest.
-          maas=quay.io/redhat-et/enmaas-api@sha256:fb8e02ab32223ca91507b112e8aa21b5281445100c7ce2023d06065c70a3ac82
-          grep -qF "PUBLISHED_MAAS_IMAGE = '$maas'" scripts/pricetag/install.py
+          # Read the installer's immutable pins without importing it, so a
+          # future digest refresh never needs to edit this workflow.
+          metering="$(python3 scripts/ci/image_ref.py PUBLISHED_METERING_IMAGE)"
+          maas="$(python3 scripts/ci/image_ref.py PUBLISHED_MAAS_IMAGE)"
+          revision="$(python3 scripts/ci/image_ref.py METERING_COMMIT)"
+          sudo podman pull "$metering"
           sudo podman pull "$maas"
-          # Mirror the metering image's checks: the MaaS digest must resolve
-          # to the linux/amd64 image this job builds and tests against.
+          # Both pins are linux/amd64 images; assert the pulled manifests
+          # match, so a future pin bump to a different architecture fails here
+          # with a clear error instead of inside the component test below.
+          test "$(sudo podman image inspect "$metering" --format '{{.Architecture}}')" = amd64
           test "$(sudo podman image inspect "$maas" --format '{{.Architecture}}')" = amd64
-          sudo python3 tests/pricetag/component-images.py --maas-image "$maas" --metering-image localhost/metering:ci
-      - name: Publish tested metering image
-        if: github.repository == 'redhat-et/enmaas-mini' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        env:
-          QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
-          QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -n "$QUAY_USERNAME"
-          test -n "$QUAY_TOKEN"
-          authfile="$(mktemp "${RUNNER_TEMP}/pricetag-auth.XXXXXX")"
-          trap 'rm -f "$authfile"' EXIT
-          printf '{}\n' > "$authfile"
-          printf '%s' "$QUAY_TOKEN" | sudo podman login --authfile "$authfile" \
-            --username "$QUAY_USERNAME" --password-stdin quay.io
-          tag="sha-${GITHUB_SHA}"
-          digestfile="${RUNNER_TEMP}/metering.digest"
-          sudo podman push --authfile "$authfile" --digestfile "$digestfile" \
-            "localhost/metering:ci" "docker://${METERING_IMAGE}:${tag}"
-          digest="$(sudo cat "$digestfile")"
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          printf '%s\n' "- ${METERING_IMAGE}@${digest} (linux/amd64; tag ${tag})" >> "$GITHUB_STEP_SUMMARY"
+          # Assert each pull resolved to exactly the pinned digest reference, so
+          # no registry or proxy can substitute a different image for a pin.
+          for ref in "$metering" "$maas"; do
+            sudo podman image inspect "$ref" \
+              --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -qxF "$ref"
+          done
+          # Assert the image tested below is the one the installer pins by
+          # revision, so a pin change cannot slip past this verification.
+          test "$(sudo podman image inspect "$metering" \
+            --format '{{index .Labels "org.opencontainers.image.revision"}}')" = "$revision"
+          sudo python3 tests/pricetag/maas-contract.py --image "$maas" --report "$RUNNER_TEMP/maas-contract.json"
+          # Component-fixture unit tests (mocked; no containers needed).
+          python3 tests/pricetag/component-images-tls.py
+          # The pinned PriceTag revision rejects unverified private HTTP MaaS
+          # validation, so the component test exercises the verified HTTPS
+          # listener the installer configures with --maas-tls-bundle.
+          sudo python3 tests/pricetag/component-images.py --maas-image "$maas" \
+            --metering-image "$metering" --maas-tls

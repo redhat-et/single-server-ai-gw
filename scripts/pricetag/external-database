@@ -88,7 +88,7 @@ def connection_timeout(environment_file):
 def main():
     """Check or query the prepared external database connections."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('check', 'usage-count', 'query'))
+    parser.add_argument('action', choices=('check', 'usage-count', 'query', 'maas-schema'))
     parser.add_argument('sql', nargs='?')
     args = parser.parse_args()
     if args.action == 'query' and not args.sql:
@@ -102,6 +102,11 @@ def main():
                 raise RuntimeError(f'external {name} database connection check failed') from error
             if result != f'{name}:{name}':
                 raise RuntimeError(f'external {name} database connection did not use the expected database and role')
+    elif args.action == 'maas-schema':
+        import runpy
+        query = runpy.run_path(str(Path(__file__).with_name('maas-ready.py')))['SCHEMA_SQL']
+        if psql(DEPLOY / 'external-maas-db.env', command=query) != 't':
+            raise RuntimeError('MaaS schema or labels index is missing/invalid')
     else:
         sql = args.sql if args.action == 'query' else 'SELECT count(*) FROM usage_events'
         result = psql(DEPLOY / 'external-metering-db.env', command=sql)

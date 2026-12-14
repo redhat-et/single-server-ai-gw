@@ -34,5 +34,9 @@ python3 tests/mocked-provider.py --suite gateways --engine docker
 
 ## AWS support
 
+Follow the [Terraform testing walkthrough](terraform/testing-story.md) for
+infrastructure, the official installation handoff, mock benchmarks and conversion
+to real providers.
+
 The AWS helpers can provision all-in-one, remote-gateway, and vLLM scenarios.
 See [AWS operations](aws-operations.md) for access, recovery, and cleanup.

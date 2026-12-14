@@ -399,6 +399,14 @@ def refresh_model_files(settings, name="pricetag"):
     from unified_config import validate
     sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
     from gateway import render as gateway
+    from maas_transport import VALIDATE_PATH, origin, prepared_tls
+    from prepare import praxis_body_authoritative
+    secure = prepared_tls(DEPLOY, required=True)
+    family = (DEPLOY / 'praxis-family').read_text().strip() if secure else 'experimental'
+    if family not in ('praxis-ai', 'experimental'):
+        raise ValueError('Unknown prepared Praxis family')
+    render_options = {'maas_validate_url': origin(secure) + VALIDATE_PATH,
+                      'body_authoritative': praxis_body_authoritative(family)}
     old_models = validate(json.loads((DEPLOY / 'models.json').read_text()))
     models = validate([m for m in old_models if m['provider'] != name] + settings['models'])
     if any(m['provider'] != name for m in settings['models']):
@@ -406,7 +414,7 @@ def refresh_model_files(settings, name="pricetag"):
     providers = json.loads((STATE / 'providers.json').read_text())
     current = json.loads((DEPLOY / 'gateway/gateway.json').read_text())
     # Refuse to overwrite native-chain edits made outside the provider helper.
-    expected = {c['name']: c for c in gateway(providers, old_models)['filter_chains']}
+    expected = {c['name']: c for c in gateway(providers, old_models, **render_options)['filter_chains']}
     for chain in current['filter_chains']:
         if chain['name'] in ('openai', 'anthropic') and chain != expected[chain['name']]:
             raise ValueError('Native gateway settings differ from saved inputs; review them before refreshing models')
@@ -428,7 +436,7 @@ def refresh_model_files(settings, name="pricetag"):
                 chain['filters'].append({'filter': kind, 'clusters': additions})
     if 'anthropic' in settings['urls']:
         messages_auth(providers, settings.get('messages_auth', 'x-api-key'), name=name)
-    generated = {c['name']: c for c in gateway(providers, models)['filter_chains']}
+    generated = {c['name']: c for c in gateway(providers, models, **render_options)['filter_chains']}
     updated = copy.deepcopy(current)
     for index, chain in enumerate(updated['filter_chains']):
         if chain['name'] in ('openai', 'anthropic'):

@@ -1,13 +1,80 @@
 #!/usr/bin/env python3
 """Start a native harness through Praxis, using only a placeholder or caller JWT."""
 import argparse
+import functools
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tempfile
 from urllib.parse import urlsplit
+
+# An option entry in `opencode --help`: indented flag followed by the padded
+# description column or a short alias. Prose mentions end after one space.
+_STANDALONE_FLAG = re.compile(r"^[ \t]{1,8}--standalone(?=\s{2,}|,|=|$)", re.MULTILINE)
+
+
+def _probe_environment():
+    """Drop only the settings and credentials that could change the probe."""
+    cleared = {"OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENAI_API_KEY",
+               "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "PRAXIS_PLACEHOLDER_KEY"}
+    return {key: value for key, value in os.environ.items() if key not in cleared}
+
+
+def _probe_opencode(probe=None):
+    """Return the flag tuple listed by the CLI in the executor's context.
+
+    A failed probe stops the launch: without confirming whether this CLI keeps
+    a shared background service, launching would risk charging a later user's
+    requests to an earlier key. A successful probe that lists no flag selects
+    the legacy launch.
+    """
+    try:
+        if probe is None:
+            completed = subprocess.run(["opencode", "--help"], capture_output=True, text=True,
+                                       timeout=15, env=_probe_environment())
+        else:
+            completed = probe("opencode", "--help", timeout=15)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f"cannot probe opencode --help ({error}); "
+                         "not launching without confirming the server mode") from error
+    help_text = (completed.stdout or "") + (getattr(completed, "stderr", "") or "")
+    if completed.returncode != 0:
+        detail = (getattr(completed, "stderr", "") or "").strip()[:200]
+        raise ValueError(f"opencode --help exited {completed.returncode}"
+                         f"{': ' + detail if detail else ''}; "
+                         "not launching without confirming the server mode")
+    return ("--standalone",) if _STANDALONE_FLAG.search(help_text) else ()
+
+
+@functools.lru_cache(maxsize=1)
+def _opencode_standalone_support():
+    """Cache capability detection only for the current process's environment."""
+    return _probe_opencode()
+
+
+def opencode_standalone(*, preview=False, probe=None):
+    """Keep each OpenCode 2.x launch on its own server and configuration.
+
+    OpenCode 2.x attaches to a shared background service that retains the
+    provider and key it started with, so a later launch with another user's
+    key is still billed to the first user. --standalone gives the launch a
+    private server; OpenCode 1.x does not have the flag, and a failed probe
+    stops the launch instead of silently reintroducing the shared service.
+    Previews may continue with a warning when capability detection fails.
+    A supplied probe executor provides the target user's clean environment;
+    its result is not cached across execution users.
+    """
+    try:
+        return list(_opencode_standalone_support() if probe is None else _probe_opencode(probe))
+    except ValueError as error:
+        if not preview:
+            raise
+        print(f"preview only: {error}; server mode will be checked again at launch", file=sys.stderr)
+        return []
 
 
 def qwen_limits(model):
@@ -47,7 +114,7 @@ def write_codex_catalog(model, directory, limits=None):
 
 def configuration(name, provider, model, base, caller, *, prompt=None, messages_base=None,
                   catalog_path=None, gateway_discovery=False, route_prefix="", unified=False,
-                  model_limits=None, upstream_model=None):
+                  model_limits=None, upstream_model=None, preview=False, opencode_probe=None):
     if route_prefix and (provider == "vllm" or not re.fullmatch(r"/providers/[a-z][a-z0-9-]{0,31}", route_prefix)):
         raise ValueError("route prefix requires a custom /providers/NAME route and an OpenAI or Anthropic API")
     name = "claude" if name == "claude-code" else name
@@ -91,7 +158,11 @@ def configuration(name, provider, model, base, caller, *, prompt=None, messages_
                 "*": "deny", "read": "allow", "edit": "allow",
                 "bash": {"*": "deny", "python3 *": "allow"}})
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
-        command = ["opencode", *(["run", "--format", "json"] if prompt else [])]
+        flag = opencode_standalone(preview=preview, probe=opencode_probe)
+        # `run` has its own --standalone flag; keep the flag after the subcommand
+        # so the run path does not depend on top-level parsing.
+        command = (["opencode", "run", *flag, "--format", "json"] if prompt
+                   else ["opencode", *flag])
         if prompt and provider == "vllm":
             command += ["--thinking"]
     else:
@@ -157,7 +228,7 @@ def main():
                    if args.harness == "codex" and args.provider == "vllm" else None)
         command, additions = configuration(args.harness, args.provider, model, base, caller, prompt=args.prompt,
                                            catalog_path=catalog, gateway_discovery=args.gateway_model_discovery,
-                                           route_prefix=args.route_prefix)
+                                           route_prefix=args.route_prefix, preview=args.print_config)
     except ValueError as error:
         parser.error(str(error))
     environment = {key: value for key, value in os.environ.items()

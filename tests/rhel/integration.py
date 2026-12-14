@@ -20,7 +20,7 @@ from host import ROOT, STATE, capture, installed_model, run, service, service_ou
 sys.path.insert(0, str(ROOT / "tests/common"))
 from contracts import check
 sys.path.insert(0, str(ROOT / "scripts/common"))
-from harness import configuration, qwen_limits
+from harness import configuration as native_configuration, qwen_limits
 
 USER = "praxis-smoke"
 MARKER = "PRAXIS_SMOKE_TOOL_OK"
@@ -311,6 +311,11 @@ def user_command(*command, directory=None, environment=None, timeout=300):
     runuser = shutil.which("runuser") or "/usr/sbin/runuser"
     return run_captured([runuser, "-u", USER, "--preserve-environment", "--", *map(str, command)],
                         cwd=directory or account.pw_dir, env=env, timeout=timeout)
+
+
+def configuration(name, *args, **kwargs):
+    """Detect CLI capabilities as the user who will execute the command."""
+    return native_configuration(name, *args, opencode_probe=user_command, **kwargs)
 
 
 def setup_harnesses():

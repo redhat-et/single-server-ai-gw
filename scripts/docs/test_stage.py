@@ -30,6 +30,12 @@ class StageTests(unittest.TestCase):
             "docs/testing/pricetag.md",
             "docs/testing/aws-pricetag.md",
             "docs/testing/pricetag-perf.md",
+            "docs/testing/external-services/local-podman.md",
+            "docs/testing/external-services/topology.md",
+            "docs/testing/external-services/security-acceptance.md",
+            "docs/testing/external-services/providers.md",
+            "docs/testing/external-services/keycloak-users.md",
+            "docs/testing/external-services/certificates.md",
         ):
             self.assertIn(path, staged_paths)
 
@@ -39,10 +45,25 @@ class StageTests(unittest.TestCase):
         self.assertNotIn("docs/testing/compatibility.md", staged_paths)
         self.assertNotIn("docs/testing/compatibility.md", staged_paths)
 
-    def test_component_readmes_are_staged(self):
-        staged_paths = self.staged_paths("test-component-stage", "*.md")
-        self.assertIn("bootc/README.md", staged_paths)
-        self.assertIn("bootc/VLLM.md", staged_paths)
+    def test_internal_development_record_is_not_staged(self):
+        staged_paths = self.staged_paths("test-internal-stage", "*.md")
+        self.assertNotIn(
+            "docs/development/enmaas-vs-mini-production-readiness.md",
+            staged_paths,
+        )
+        self.assertIn("docs/development/documentation-site.md", staged_paths)
+
+    def test_internal_topology_visualizer_is_not_staged(self):
+        destination = stage.STAGE / "test-visualizer-stage"
+        try:
+            stage.stage_docs(destination)
+            staged = {
+                path.relative_to(destination).as_posix()
+                for path in destination.rglob("*.html")
+            }
+        finally:
+            shutil.rmtree(destination)
+        self.assertNotIn("docs/architecture/enmaas-mini-flow.html", staged)
 
 
 if __name__ == "__main__":

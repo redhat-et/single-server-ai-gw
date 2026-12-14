@@ -1,96 +1,84 @@
-# Standalone PriceTag metering image
+# PriceTag metering image
 
-The [image workflow](../../.github/workflows/pricetag-images.yml) builds one
-`linux/amd64` image for the single-server gateway:
+The installer pins the metering image published by
+[redhat-et/pricetag-metering](https://github.com/redhat-et/pricetag-metering).
+This repository no longer builds or publishes a metering image of its own:
 
-| Image repository | Source |
-| --- | --- |
-| `quay.io/redhat-et/secure-single-server-pricetag-metering` | [PriceTag management demo revision](https://github.com/Ladas/pricetag-metering/commit/ce9c6c51b8dff178637003945b517255c54fc853) |
+| Image repository | Published by | Pinned revision |
+| --- | --- | --- |
+| `quay.io/redhat-et/pricetag-metering` | that repository's `publish.yaml`, on push to `main` | `20fa70499a0b02e49d0d54abae99854c77760e7c` |
 
-PriceTag includes the management demo, scoped dashboards and the reviewed key, budget and pricing fixes.
-The optional provider/model adapter follow-up is excluded. These changes are
-fork dependencies, not merged upstream features.
+The immutable pin lives in `scripts/pricetag/install.py`
+(`PUBLISHED_METERING_IMAGE`, with `METERING_COMMIT` carrying the matching
+source revision). It is published as `linux/amd64` only; there is no `latest`
+tag and no automatic deployment update.
 
-MaaS is no longer built by this repository: the installer pins the published
-`quay.io/redhat-et/enmaas-api` image (built from the private
-`redhat-et/enmaas-api` source), and the workflow's component test exercises
-the locally built metering image against that published MaaS pin.
+The pinned personal account UI identifies an impersonated user in its header,
+but has no impersonation banner or return-to-administrator control. This release
+uses the visible **Logout** and administrator sign-in path to leave that view;
+the browser suite exercises it. Restoring a direct return control requires a
+new upstream image. See the [scoped-view walkthrough](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/demo.md#3-inspect-a-users-view-through-impersonation).
 
-PriceTag uses the repository's packaging-only Containerfile. Application commits
-are fixed in the workflow and checked against image labels. Base image tags
-remain upstream-defined and mutable, so a source revision alone does not imply
-a byte-for-byte reproducible image.
+MaaS is likewise not built here: the installer pins the published
+`quay.io/redhat-et/enmaas-api` image from the
+[maas-api repository](https://github.com/redhat-et/maas-api).
 
-## Registry setup
+## Verified private MaaS transport
 
-Retain the existing public `secure-single-server-pricetag-metering` repository
-until a replacement image has been published and qualified. Grant
-the existing publishing account **Write** on it. The workflow uses the same
-`QUAY_USERNAME` and `QUAY_TOKEN` GitHub secrets as the bootc image publisher.
-These are stored in the `bootc-image-main` GitHub environment; only upstream
-`main` publication runs select it. Other runs select `bootc-image-pr`.
-No registry credentials are required by clients pulling these public images.
-Configure the environment in **enmaas-mini**; GitHub secrets are not copied
-with repository files. Before enabling publication here, disable publication
-from the old repository so there is one release owner. Never put publishing
-secrets in `bootc-image-pr`.
+The pinned PriceTag revision includes the security hardening from
+[pricetag-metering PR #170](https://github.com/redhat-et/pricetag-metering/pull/170)
+and rejects unverified private HTTP MaaS validation. Deployments therefore
+configure the verified HTTPS listener with `--maas-tls-bundle`; see
+[private MaaS HTTPS](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/manual.md#private-maas-https).
+The retired Ladas-fork build (`ce9c6c51`) has no `MAAS_API_CA_FILE` support and
+is rejected when selected explicitly.
 
-If image repositories are renamed later, first publish and verify the new
-digests, then update installer, manual instructions and workflow together.
+## What CI verifies here
 
-## Build, test and publish
+The [image workflow](../../.github/workflows/pricetag-images.yml) only verifies
+the installer's pin — it needs no registry credentials and publishes nothing:
 
-Pull requests build the metering image and run isolated PostgreSQL-backed
-checks against the published MaaS image: standalone startup without
-Kubernetes, schema migrations, and rejection of unauthenticated metering
-events. Tests use ephemeral containers and synthetic credentials, with ports
-bound only to loopback. This is a component smoke test; full gateway
-authentication, quotas and performance require deployment tests.
+- anonymous pulls, `linux/amd64` and the `org.opencontainers.image.revision`
+  label of the whole released set, via
+  `tests/pricetag/published-images.py`;
+- the MaaS release contract via `tests/pricetag/maas-contract.py`;
+- an isolated PostgreSQL-backed component test of the pinned metering image
+  against the pinned MaaS image via `tests/pricetag/component-images.py
+  --maas-tls`, covering standalone startup without Kubernetes, schema
+  migrations, rejection of unauthenticated metering events and verified HTTPS
+  MaaS validation.
 
-Only runs on `redhat-et/enmaas-mini` `main` publish, after the image passes.
-Manual dispatch on `main` can publish the initial image:
+Tests use ephemeral containers and synthetic credentials, with ports bound only
+to loopback. This is a component smoke test; full gateway authentication,
+quotas and performance require deployment tests.
+
+Run the same checks locally:
 
 ```console
-gh workflow run pricetag-images.yml --repo redhat-et/enmaas-mini --ref main
-gh run list --repo redhat-et/enmaas-mini --workflow pricetag-images.yml --limit 5
+sudo python3 tests/pricetag/published-images.py --engine podman
+maas=$(python3 scripts/ci/image_ref.py PUBLISHED_MAAS_IMAGE)
+metering=$(python3 scripts/ci/image_ref.py PUBLISHED_METERING_IMAGE)
+sudo python3 tests/pricetag/component-images.py \
+  --maas-image "$maas" --metering-image "$metering" --maas-tls
 ```
-
-The image gets `sha-<full enMAAS Mini commit>` as its tag. The run summary
-prints the exact `repository@sha256:digest` reference; use it in deployments.
-A rerun can replace a tag because upstream base tags may move; installed digest
-references remain fixed. There is no `latest` tag or automatic deployment update.
 
 ## Test new source versions
 
-Update the source SHA in the workflow and the corresponding build-helper defaults
-when qualifying a release. Keep the deployment's expected source revisions in
-sync.
-
-To run the component smoke test against a locally built metering image:
-
-```console
-maas=$(python3 -c "import sys; sys.path.insert(0, 'scripts/pricetag'); import install; print(install.PUBLISHED_MAAS_IMAGE)")
-sudo podman pull "$maas"
-sudo python3 tests/pricetag/component-images.py \
-  --maas-image "$maas" \
-  --metering-image localhost/pricetag-metering:demo-ce9c6c5
-```
-
-ARM64 publication, image signatures and SBOM/provenance publication are not
-implemented by this workflow. PostgreSQL and Praxis continue to use their
-existing external image repositories.
-
-## Verify the released installer references
-
-The amd64 validation job checks anonymous pulls, image architecture and application
-source labels against the installer defaults (Praxis, MaaS and PriceTag), independently
-of source-build CI:
+`--image-mode source` still builds PriceTag locally from a
+`redhat-et/pricetag-metering` checkout, using `scripts/pricetag/build-metering`
+and the packaging-only `configs/pricetag/Containerfile.metering`. Update
+`SOURCE_METERING_COMMIT` and the `build-metering` default together when
+qualifying a new revision, and keep the deployment's expected source revisions
+in sync.
 
 ```console
-python3 tests/pricetag/published-images.py --engine podman
+sudo python3 scripts/pricetag/build-metering --source /path/to/pricetag-metering \
+  --revision <full-commit-sha> --tag localhost/metering:candidate
 ```
 
-This pulls images using an empty registry credential file; it does not run the
-applications or replace deployment qualification. The manual image references,
-installer defaults and publisher source/repository settings are also checked by
-the offline suite.
+Base image tags remain upstream-defined and mutable, so a source revision alone
+does not imply a byte-for-byte reproducible image.
+
+Image signatures and SBOM/provenance publication are not implemented by this
+repository. PostgreSQL and Praxis continue to use their existing external image
+repositories.

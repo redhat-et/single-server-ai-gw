@@ -237,10 +237,11 @@ class SetupTest(unittest.TestCase):
 
     def test_refresh_preserves_security_boundary_for_external_and_legacy_profiles(self):
         for provider_name in ('external', 'pricetag'):
-            with self.subTest(provider=provider_name):
-                self.assert_refresh_boundary(provider_name)
+            for secure in (False, True):
+                with self.subTest(provider=provider_name, secure=secure):
+                    self.assert_refresh_boundary(provider_name, secure)
 
-    def assert_refresh_boundary(self, provider_name):
+    def assert_refresh_boundary(self, provider_name, secure):
         import yaml
         from provider_config import render
         old = [
@@ -252,10 +253,21 @@ class SetupTest(unittest.TestCase):
                'apis':['anthropic'],'context':262144,'output':65536}
         original = render(yaml.safe_load((ROOT/'configs/all-in-one/shared-gateway.yaml').read_text()),
             vllm=False, openai=True, anthropic=False, custom={provider_name:{'openai_url':'https://old.example'}})
-        deployed = gateway(original, old, origins=['https://gateway.example:8443'])
+        from maas_transport import CA_DIR, TLS_DIR, VALIDATE_PATH, origin, server_tls
+        validate_url = origin(secure) + VALIDATE_PATH
+        deployed = gateway(original, old, origins=['https://gateway.example:8443'],
+                           body_authoritative=secure, maas_validate_url=validate_url)
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory); state=root/'inputs'; deploy=root/'deploy'
             state.mkdir(); (deploy/'gateway').mkdir(parents=True)
+            settings_text = ''.join(f'{key}={value}\n' for key, value in server_tls().items())
+            (deploy/'maas.env').write_text(settings_text if secure else 'SECURE=false\n')
+            if secure:
+                (deploy/'praxis-family').write_text('praxis-ai\n')
+                (deploy/CA_DIR).mkdir()
+                (deploy/TLS_DIR).mkdir()
+                for file in (deploy/CA_DIR/'ca.pem', deploy/TLS_DIR/'server.pem', deploy/TLS_DIR/'server.key'):
+                    file.write_text('fixture')
             (state/'providers.json').write_text(json.dumps(original))
             (deploy/'models.json').write_text(json.dumps(old))
             (deploy/'gateway/gateway.json').write_text(json.dumps(deployed))
@@ -264,6 +276,10 @@ class SetupTest(unittest.TestCase):
             with patch.object(setup, 'STATE', state), patch.object(setup, 'DEPLOY', deploy), \
                     contextlib.redirect_stdout(io.StringIO()):
                 files=setup.refresh_model_files(settings, name=provider_name)
+                # Changing a native validator outside the known profile must stay blocked.
+                (deploy/'gateway/gateway.json').write_text(json.dumps(deployed).replace(validate_url, 'https://other.invalid'))
+                with self.assertRaisesRegex(ValueError, 'Native gateway settings differ'):
+                    setup.refresh_model_files(settings, name=provider_name)
             models=json.loads(files[deploy/'models.json'])
             self.assertEqual(models,[old[0],new])
             catalog=json.loads(files[deploy/'catalog/models.json'])
@@ -274,6 +290,13 @@ class SetupTest(unittest.TestCase):
             before={c['name']:c for c in deployed['filter_chains']}
             after={c['name']:c for c in updated['filter_chains']}
             self.assertEqual(after['dashboard'],before['dashboard'])
+            for api in ('openai', 'anthropic'):
+                validator = next(f for f in after[api]['filters'] if f['filter'] == 'api_key_auth')
+                self.assertEqual(validator['validate_url'], validate_url)
+                self.assertEqual(validator['cache_ttl_seconds'], 0)
+                for f in after[api]['filters']:
+                    if f['filter'] == 'intelligent_route' and secure:
+                        self.assertIs(f['body_authoritative'], True)
             edge_before=copy.deepcopy(before['edge'])
             edge_after=copy.deepcopy(after['edge'])
             catalog_before=next(f for f in edge_before['filters']

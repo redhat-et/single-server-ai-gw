@@ -114,7 +114,7 @@ Use these options with the gateway installer **on the gateway**:
 --external-database-ca-file /root/pricetag-external-db/ca.crt
 ```
 
-See the [external-database installation instructions](../../quickstarts/remote-gateway-pricetag/external-database.md) for the complete command. The output directory is root-only; application passwords are not printed. Temporary administrator password files are removed on normal completion or handled failure. The private output and `bootstrap.json` remain on failure: inspect the recorded stage and database state before recovery. Do not delete the output and blindly rerun—database creation is not one atomic transaction.
+See the [external-database installation instructions](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/external-database.md) for the complete command. The output directory is root-only; application passwords are not printed. Temporary administrator password files are removed on normal completion or handled failure. The private output and `bootstrap.json` remain on failure: inspect the recorded stage and database state before recovery. Do not delete the output and blindly rerun—database creation is not one atomic transaction.
 
 Local validation:
 

@@ -1,5 +1,9 @@
 # Documentation site
 
+This site publishes the Mini repository's operator and test runbooks. User-facing
+deployment and usage guides are maintained in
+[enmaas-docs](https://redhat-et.github.io/enmaas-docs/).
+
 Documentation is staged into `.docs-build` and rendered with MkDocs Material.
 
 ```console

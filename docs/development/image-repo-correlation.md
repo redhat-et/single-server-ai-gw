@@ -16,13 +16,13 @@ workflows, Quay tag patterns and the EnMaaS-opps README; verified 2026-11-26.
 | `quay.io/opendatahub/maas-api` (tags like `odh-pr-*`, version releases; cosign-signed) | `opendatahub-io/models-as-a-service` (`build-test.yml` PR builds, `create-release.yml` releases) | that repo's CI | public maas-api releases |
 | `quay.io/opendatahub/praxis-experimental@sha256:502f120f…` (rev `5667c4ac`) | `praxis-proxy/experimental` (its `container.yaml`/`publish.yaml`) | that repo's CI | this repo's **previous** praxis pin (experimental lineage, replaced) |
 
-## This deployment's images (published or built by this repository)
+## This deployment's images (published for, or built by, this deployment)
 
 | Image | Code from | Built by | Notes |
 | --- | --- | --- | --- |
 | `quay.io/redhat-et/praxis-ai@sha256:240bcdaa…` (rev `548f61cc`) | `redhat-et/praxis-ai` (public mirror of the `quay.io/modden/praxis-ai` build; features `full,openai-all,store-postgres,gcp-adc-filter,vertex-anthropic-filter,api-key-auth-filter`) | the `redhat-et/praxis-ai` publish workflow, on push to `main` | this repo's praxis pin since 2026-11-26 |
 | `quay.io/redhat-et/enmaas-api@sha256:fb8e02ab…` (rev `aea9c56`) | `redhat-et/enmaas-api` (private source; FastAPI/psycopg reimplementation of the maas-api key service) | that repository's own pipeline (not this repo) | this repo's maas pin since 2026-11-26; the installer runs `python -m app.migrate` before the service |
-| `quay.io/redhat-et/secure-single-server-pricetag-metering@sha256:dabb2f35…` (rev `ce9c6c51`) | `redhat-et/pricetag-metering` branch `standalone-management` — redhat-et main plus the standalone management layer ([PR #149](https://github.com/redhat-et/pricetag-metering/pull/149)) | `redhat-et/enmaas-mini` CI: `.github/workflows/pricetag-images.yml` via `scripts/pricetag/build-metering` and `configs/pricetag/Containerfile.metering` | current metering pin (predates the repoint — it is the earlier Ladas-fork build); the workflow and installer source constants now build `e4ba826` |
+| `quay.io/redhat-et/pricetag-metering@sha256:2b158902…` (rev `20fa704`) | `redhat-et/pricetag-metering` `main` — includes the standalone management layer ([PR #149](https://github.com/redhat-et/pricetag-metering/pull/149)) and the auth/TLS hardening ([PR #170](https://github.com/redhat-et/pricetag-metering/pull/170)) | that repository's own `publish.yaml` (not this repo) | current metering pin; requires verified HTTPS MaaS validation (`--maas-tls-bundle`) |
 | `registry.access.redhat.com/hi/postgresql@sha256:52e94353…` (`17.12-fips`, per-arch manifests; arm64 `sha256:f097ed32…`) | upstream PostgreSQL | Red Hat `hi/postgresql` (hummingbird) images; anonymous pull, no registry login | metering/maas database |
 
 ## Not yet published

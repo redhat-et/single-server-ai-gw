@@ -126,8 +126,8 @@ validate_platform() {
   if [[ "${ID:-}" == "fedora" && "${VARIANT_ID:-}" != "coreos" && "${development_fedora}" == 1 ]]; then
     note "DEVELOPMENT ONLY: Fedora does not qualify the RHEL deployment."
   else
-    [[ "${ID:-}" == "rhel" && "${VERSION_ID:-}" == 9.* ]] ||
-      die "supported host is RHEL 9; mutable Fedora needs --development-fedora"
+    [[ "${ID:-}" == "rhel" && ( "${VERSION_ID:-}" == 9.* || "${VERSION_ID:-}" == 10.* ) ]] ||
+      die "supported host is RHEL 9 or RHEL 10; mutable Fedora needs --development-fedora"
   fi
   case "$(uname -m)" in
     x86_64|aarch64) ;;

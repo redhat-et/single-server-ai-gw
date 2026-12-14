@@ -32,12 +32,13 @@ let stage='setup', throttledResponses=0;
    if(route.request().method()!=='POST')return route.continue();
    posts++;await gate;await route.continue();
   });
-  await account.prepare(user,'double-click-test','1h');
+  await account.prepare(user,'double-click-test','720h');
+  const firstCreated=account.observeCreate(user);
   await user.locator('#create-submit').evaluate(button=>{button.click();button.click();});
   await user.waitForFunction(()=>document.querySelector('#create-submit').disabled);
-  release();const first=await account.deliver(user);
+  release();const first=await account.deliver(user,await firstCreated);
   assert.equal(posts,1);await user.unroute('**/api/v1/me/keys');
-  const second=await create('deliberate-additional-key','1h');assert.notEqual(first.id,second.id);
+  const second=await create('deliberate-additional-key','720h');assert.notEqual(first.id,second.id);
   assert.equal(await infer(first.key),200);assert.equal(await infer(second.key),200);
   const otherLogin=await login(second.key);await otherLogin.page.goto(base+'/manager');
   stage='cross-key usage aggregation';
@@ -45,54 +46,44 @@ let stage='setup', throttledResponses=0;
   await otherLogin.page.evaluate(()=>loadCharts());
   await otherLogin.page.waitForFunction(()=>chartsCache?.overview?.total_requests>=2 && chartsCache.models.length>0);
   await otherLogin.context.close();
-  await user.locator('#key-search').fill(second.id);await user.locator('#key-rows tr[data-key-id="'+second.id+'"]').waitFor();assert.match(await user.locator('#key-rows').textContent(), /remaining/);
-  stage='own key revocation';const own=await create('revoke-test','1h');assert.equal(await infer(own.key),200);
+  await user.locator('#key-rows tr').filter({hasText:'deliberate-additional-key'}).waitFor();
+  stage='own key revocation';const own=await create('revoke-test','720h');assert.equal(await infer(own.key),200);
   await account.refresh(user);await account.revoke(user,own.id);
   assert.equal(await infer(own.key),401);
   stage='cross-user revocation denied';
   const adminKeys=await admin.evaluate(async()=>(await(await fetch('/api/v1/me/keys')).json()).data);assert.ok(adminKeys.length);
   const cross=await user.evaluate(async id=>(await fetch('/api/v1/me/keys/'+encodeURIComponent(id),{method:'DELETE'})).status,adminKeys[0].id);assert.ok([403,404].includes(cross));
-  stage='finite key expiry';const short=await create('expiry-test','10s');assert.equal(await infer(short.key),200);await new Promise(r=>setTimeout(r,12000));assert.equal(await infer(short.key),401);
-  stage='maximum lifetime enforced';await account.prepare(user,'invalid-lifetime','9999d');const rejected=user.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/me/keys'&&r.request().method()==='POST');await user.locator('#create-submit').click();assert.equal((await rejected).status(),400);await user.locator('#create-overlay').getByRole('button',{name:'Cancel',exact:true}).click();
-  stage='replacement key preserves access';const replacement=await create('replacement','1h');assert.equal(await infer(replacement.key),200);
-  stage='active key pagination';
+  stage='finite key expiry';
+  // The redesigned create dialog only offers long lifetimes; exercise the
+  // finite-expiry contract through the same API the dialog uses.
+  const short=await user.evaluate(async()=>{const response=await fetch('/api/v1/me/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'expiry-test',expiresIn:'10s'})});if(!response.ok)throw new Error('short-lived key creation HTTP '+response.status);const created=await response.json();if(!created||!created.key||!created.id)throw new Error('short-lived key response incomplete');return created;});
+  assert.equal(await infer(short.key),200);
+  // Poll for the expiry to take effect instead of a fixed sleep.
+  const deadline=Date.now()+30000;let expired=false;
+  while(Date.now()<deadline){if(await infer(short.key)===401){expired=true;break;}await new Promise(r=>setTimeout(r,1000));}
+  assert.ok(expired,'short-lived key must stop authenticating after expiry');
+  stage='maximum lifetime enforced';const rejected=await user.evaluate(async()=>(await fetch('/api/v1/me/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'invalid-lifetime',expiresIn:'9999d'})})).status);assert.equal(rejected,400);
+  stage='replacement key preserves access';const replacement=await create('replacement','720h');assert.equal(await infer(replacement.key),200);
+  stage='issued keys render without paging';
   const batch=await user.evaluate(async()=>{
-   for(let i=0;i<51;i++){
-    const response=await fetch('/api/v1/me/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'pagination-'+i,expiresIn:'1h'})});
+   for(let i=0;i<8;i++){
+    const response=await fetch('/api/v1/me/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'render-'+i,expiresIn:'1h'})});
     if(!response.ok)return response.status;await response.text();
    }return 200;
   });assert.equal(batch,200);
-  await user.locator('#tab-keys').click();
-  await account.refresh(user);await user.locator('#key-search').fill('');
-  assert.equal(await user.locator('#key-size').inputValue(),'5');
-  assert.equal(await user.locator('#key-rows tr[data-key-id]').count(),5);
-  assert.match(await user.locator('#key-pages').textContent(),/Page 1 of /);
-  await user.locator('#key-size').selectOption('50');
-  assert.equal(await user.locator('#key-rows tr[data-key-id]').count(),50);
-  await user.locator('#key-pages').getByRole('button',{name:'Next',exact:true}).click();
-  assert.match(await user.locator('#key-pages').textContent(),/Page 2 of /);
-  assert.ok(await user.locator('#key-rows tr[data-key-id]').count()>0);
-  await user.locator('#key-pages').getByRole('button',{name:'Previous',exact:true}).click();
-  assert.match(await user.locator('#key-pages').textContent(),/Page 1 of /);
-  stage='key search and status filters';
-  await user.locator('#key-search').fill('pagination-50');
-  // The newest key is already visible before the debounced search runs.
-  // Wait for the filtered table, not merely the presence of that existing row.
-  await user.waitForFunction(()=>document.querySelectorAll('#key-rows tr[data-key-id]').length===1);
-  await user.locator('#key-rows tr[data-key-id]').filter({hasText:'pagination-50'}).waitFor();
-  assert.equal(await user.locator('#key-rows tr[data-key-id]').count(),1);
-  assert.match(await user.locator('#key-pages').textContent(),/Page 1 of 1/);
-  await user.locator('#key-search').fill('');
-  await user.locator('#key-state').selectOption('revoked');
-  await user.locator('#key-rows tr[data-key-id="'+own.id+'"]').waitFor();
-  assert.equal(await user.locator('#key-rows button').count(),0);
-  await user.locator('#key-state').selectOption('expired');
-  await user.locator('#key-rows tr[data-key-id="'+short.id+'"]').waitFor();
-  assert.equal(await user.locator('#key-rows button').count(),0);
-  await user.locator('#key-state').selectOption('all');
-  // Upstream highlights active keys nearing expiry as "Expiring soon".
-  assert.match(await user.locator('#key-rows .pill').first().getAttribute('class'),/\b(active|expiring)\b/);
-  await user.locator('#key-state').selectOption('active');
+  await account.refresh(user);
+  // The redesigned personal key table has no pager; every issued key renders.
+  assert.ok((await user.locator('#key-rows tr').count())>=8,'every issued key must render in the table');
+  await user.locator('#key-rows tr').filter({hasText:'render-0'}).first().waitFor();
+  await user.locator('#key-rows tr').filter({hasText:'render-7'}).first().waitFor();
+  stage='key status rendering';
+  const revokedRow=user.locator('#key-rows tr').filter({hasText:'revoke-test'});
+  await revokedRow.waitFor();assert.equal(await revokedRow.count(),1);
+  assert.equal(await revokedRow.locator('.pill').textContent(),'revoked');
+  const expiredRow=user.locator('#key-rows tr').filter({hasText:'expiry-test'});
+  await expiredRow.waitFor();assert.equal(await expiredRow.count(),1);
+  assert.equal(await expiredRow.locator('.pill').textContent(),'expired');
+  assert.ok(await user.locator('#key-rows [data-revoke]').count()>0,'active keys must offer revocation');
   stage='administrator user-scoped revoke all';
   const denied=await user.evaluate(async subject=>(await fetch('/api/v1/management/key-revocations',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subject,dry_run:false})})).status,subject);
   assert.equal(denied,403);
@@ -110,11 +101,10 @@ let stage='setup', throttledResponses=0;
   await admin.getByRole('heading',{name:'Active keys (0)',exact:true}).waitFor();
   assert.equal(await infer(replacement.key),401);assert.equal(await infer(first.key),401);assert.equal(await infer(second.key),401);
   await user.locator('#tab-keys').click();
-  await account.refresh(user);await user.locator('#key-search').fill('');
-  assert.equal(await user.locator('#key-rows button').count(),0);
-  await user.locator('#key-state').selectOption('revoked');
-  await user.waitForFunction(()=>document.querySelector('#key-rows .pill')?.textContent==='revoked');
-  const later=await create('after-revocation','1h');assert.equal(await infer(later.key),200);
+  await account.refresh(user);
+  assert.equal(await user.locator('#key-rows [data-revoke]').count(),0);
+  await user.waitForFunction(()=>Array.from(document.querySelectorAll('#key-rows .pill')).some(p=>p.textContent==='revoked'));
+  const later=await create('after-revocation','720h');assert.equal(await infer(later.key),200);
   console.log('PASS: UI-created keys revoke and expire; cross-user revocation rejected; excessive lifetime rejected; replacement works');
  }finally{await browser.close();}
 })().catch(error=>{

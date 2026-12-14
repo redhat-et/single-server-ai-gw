@@ -1,11 +1,13 @@
 # AWS Terraform test deployments
 
 Create dedicated AWS infrastructure for one gateway or three service hosts.
+For the complete journey, follow [infrastructure → installation → benchmark → real providers](testing-story.md).
 The module is tested with Terraform's mocked AWS provider. **Live AWS permissions
 and end-to-end installation remain unqualified.** It does not create an IAM role.
 Use a reviewed, group-scoped assume-role profile; do not use administrator credentials
-as a fallback. The earlier AWS helper's permission fragments are not automatically
-sufficient for Terraform's update and deletion operations.
+as a fallback. The existing AWS operator bootstrap is **not compatible as shipped**: its required
+resource tags differ and its grants omit lifecycle operations Terraform needs.
+See the [scoped-access prerequisite](testing-story.md#prerequisite-terraform-compatible-scoped-aws-access).
 
 ## 1. Prepare inputs once
 
@@ -63,10 +65,13 @@ occurs. Root disks are encrypted and instances require IMDSv2.
 
 ## 3. Install services
 
-The three-host coordinator is a dependency of the external-services work. This
-branch does not include it yet. Use its reviewed checkout for installation after
-that dependency is available. Terraform inventory is converted to its configuration
-by `services-config`; the export itself does not connect to hosts.
+Infrastructure is now ready. Continue with the official
+[one-node quickstart](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md) for
+`single`, or [external-service installation](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/full-deployment.md)
+for `full`. For the full mock testing flow, use the
+[three-host coordinator](../external-services/three-host-install.md) from the same
+reviewed checkout. `services-config` converts Terraform inventory into its inputs;
+the export itself does not connect to hosts.
 
 Create `installer.json` outside the repository:
 
@@ -90,7 +95,7 @@ using the coordinator guide. Terraform does not create that DNS record.
 SERVICES_CONFIG=$(python3 tests/terraform/deploy.py services-config "$DEPLOYMENT" --options /absolute/path/installer.json)
 ```
 
-From the checkout containing the reviewed coordinator, preview then install:
+From the same clean checkout at the published `revision`, preview then install:
 
 ```sh
 python3 tests/external-services/services.py --config "$SERVICES_CONFIG"

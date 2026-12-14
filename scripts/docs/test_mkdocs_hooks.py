@@ -138,14 +138,14 @@ class LinkHookTests(unittest.TestCase):
         )
 
     def test_rewrites_nested_component_links(self):
-        bootc = render_for(
-            "bootc/README.md",
-            "[pins](../scripts/common/lib.sh)",
+        nested = render_for(
+            "docs/development/documentation-site.md",
+            "[pins](../../scripts/common/lib.sh)",
         )
         self.assertIn(
             "https://github.com/redhat-et/enmaas-mini/blob/main/"
             "scripts/common/lib.sh",
-            bootc,
+            nested,
         )
 
     def test_rewrites_reference_definition_with_multiline_title(self):

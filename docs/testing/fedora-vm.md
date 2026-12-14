@@ -33,8 +33,8 @@ use that alias in the quickstart's login prompt.
 
 | Scenario | Instructions | Fedora difference |
 | --- | --- | --- |
-| All-in-one | [Memory](../quickstarts/all-in-one/in-memory.md), then [Valkey](../quickstarts/all-in-one/valkey.md) | Add `--development-fedora` to every `install` or `upgrade` invocation |
-| Remote gateway | [Private-CA preparation and security tests](remote-gateway.md), then [install](../quickstarts/remote-gateway/install.md) | Add `--development-fedora` to every `install` or `upgrade` invocation |
+| All-in-one | [Memory](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/all-in-one/in-memory.md), then [Valkey](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/all-in-one/valkey.md) | Add `--development-fedora` to every `install` or `upgrade` invocation |
+| Remote gateway | [Private-CA preparation and security tests](remote-gateway.md), then [install](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway/install.md) | Add `--development-fedora` to every `install` or `upgrade` invocation |
 
 For example, preparing either scenario is explicit:
 

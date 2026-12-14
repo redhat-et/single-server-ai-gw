@@ -21,9 +21,18 @@ DASHBOARD = ['/', '/login', '/logout', '/dashboard', '/admin', '/manager', '/me'
              '/api/v1/me/keys',
              '/api/v1/admin/safety-net', '/api/v1/admin/models', '/api/v1/admin/partner-users',
              '/api/v1/admin/model-policies', '/api/v1/admin/pricing-discounts',
-             '/api/v1/admin/pricing/refresh', '/api/v1/admin/pricing/reprice', '/api/v1/org/scope',
+             '/api/v1/admin/pricing/refresh', '/api/v1/admin/pricing/reprice',
+             '/api/v1/admin/dashboard-policies', '/api/v1/org/scope',
              '/api/v1/org/usage', '/api/v1/org/person', '/api/v1/org/charts']
-DASHBOARD_PREFIXES = ['/api/v1/management/', '/me/keys/', '/api/v1/me/keys/', '/api/v1/admin/partner-users/', '/api/v1/admin/pricing/reprice/']
+# The admin console's "User keys" tab only lists keys. Personal create and
+# revoke go through /api/v1/me/keys, so keep the admin inventory read-only.
+DASHBOARD_GET = ['/api/v1/admin/keys']
+DASHBOARD_PREFIXES = ['/api/v1/management/', '/me/keys/', '/api/v1/me/keys/', '/api/v1/admin/partner-users/',
+                      '/api/v1/admin/pricing/reprice/', '/api/v1/admin/dashboard-policies/',
+                      # Super-admin only in metering. Writes stay open for the
+                      # console's role editor; Mini leaves model-access
+                      # enforcement off, so stored roles do not gate requests.
+                      '/api/v2/tenants/']
 
 
 def inference_guards(api):
@@ -35,7 +44,8 @@ def inference_guards(api):
     return filters
 
 
-def render(original, models, origins=None, metrics_address=None, body_authoritative=False):
+def render(original, models, origins=None, metrics_address=None, body_authoritative=False,
+           maas_validate_url='http://pricetag-maas:8080/internal/v1/api-keys/validate'):
     models = validate(models)
     public_catalog = catalog(models, 'openai')
     for entry, model in zip(public_catalog['data'], models):
@@ -62,7 +72,7 @@ def render(original, models, origins=None, metrics_address=None, body_authoritat
         if request_headers is not None:
             filters.remove(request_headers)
         key_filter = {'filter': 'api_key_auth',
-            'validate_url': 'http://pricetag-maas:8080/internal/v1/api-keys/validate',
+            'validate_url': maas_validate_url,
             'token_header': 'authorization' if api == 'openai' else 'x-api-key',
             'cache_ttl_seconds': 0, 'timeout_seconds': 5}
         filters.insert(0, key_filter)
@@ -104,9 +114,12 @@ def render(original, models, origins=None, metrics_address=None, body_authoritat
         filters[2:2] = inference_guards(api)
         chain['filters'] = filters
 
-    allowed = [{'path': p, 'methods': ['GET']} for p in OIDC] + [{'path': p} for p in DASHBOARD] + [{'path_prefix': p} for p in DASHBOARD_PREFIXES] + [
-        {'path': '/v1/models', 'methods': ['GET']}] + [
-        {'path': p, 'methods': ['POST']} for p in [*INFERENCE, '/v1/messages/count_tokens']]
+    allowed = ([{'path': p, 'methods': ['GET']} for p in [*OIDC, *DASHBOARD_GET]]
+               + [{'path': p} for p in DASHBOARD]
+               + [{'path_prefix': p} for p in DASHBOARD_PREFIXES]
+               + [{'path': '/v1/models', 'methods': ['GET']}]
+               + [{'path': p, 'methods': ['POST']}
+                  for p in [*INFERENCE, '/v1/messages/count_tokens']])
     # The public listener routes protocol paths to different private chains so
     # OpenAI Bearer keys and Anthropic x-api-key credentials validate on
     # separate private chains. The public model catalog contains no secrets.
@@ -124,7 +137,7 @@ def render(original, models, origins=None, metrics_address=None, body_authoritat
              for p in ('/v1/messages', '/v1/messages/count_tokens')] +
             [{'path': p, 'cluster': 'authenticated-openai'}
              for p in ('/v1/responses', '/v1/chat/completions')] +
-            [{'path': p, 'cluster': 'dashboard'} for p in [*DASHBOARD, *OIDC]] +
+            [{'path': p, 'cluster': 'dashboard'} for p in [*DASHBOARD, *DASHBOARD_GET, *OIDC]] +
             [{'path_prefix': p, 'cluster': 'dashboard'} for p in DASHBOARD_PREFIXES]},
         {'filter': 'load_balancer', 'clusters': [
             {'name': 'authenticated-openai', 'endpoints': ['127.0.0.1:18082']},

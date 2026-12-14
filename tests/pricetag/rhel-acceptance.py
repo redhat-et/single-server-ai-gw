@@ -18,6 +18,8 @@ import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
+from maas_transport import host_client
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -99,8 +101,25 @@ def main():
     check('ordinary user cannot list partner users', request(browser, '/api/v1/admin/partner-users')[0] == 403)
     check('ordinary user cannot edit safety net', request(browser, '/api/v1/admin/safety-net',
                                                           {'default_monthly_usd': 10000}, 'PUT')[0] == 403)
-    for path in ('/api/v1/admin/keys', '/routing', '/api/v1/users'):
+    check('ordinary user cannot read model-access roles',
+          request(browser, '/api/v2/tenants/default/model-access/roles')[0] == 403)
+    check('ordinary user cannot read dashboard policies',
+          request(browser, '/api/v1/admin/dashboard-policies')[0] == 403)
+
+    # The standalone inventory is empty until #111. With both lists empty this
+    # comparison establishes nothing, not even username pinning; it only
+    # exercises the pinning once keys exist for both users.
+    def key_ids(path):
+        status, data = request(browser, path)
+        rows = data.get('data') if isinstance(data, dict) else None
+        return status, {key.get('id') for key in (rows or [])}
+    own_status, own_ids = key_ids('/api/v1/admin/keys?username=' + subject)
+    admin_status, admin_ids = key_ids('/api/v1/admin/keys?username=admin')
+    check('ordinary key listing ignores another username',
+          own_status == 200 and admin_status == 200 and own_ids == admin_ids)
+    for path in ('/routing', '/api/v1/users'):
         check('unconfigured or private route denied: ' + path, request(admin, path)[0] == 404)
+    check('admin key inventory available', request(admin, '/api/v1/admin/keys')[0] == 200)
     check('admin dashboard API available', request(admin, '/api/v1/dashboard/overview')[0] == 200)
     check('admin safety net available', request(admin, '/api/v1/admin/safety-net')[0] == 200)
 
@@ -132,13 +151,15 @@ def main():
         f"SELECT count(*) FROM partner_user_logins WHERE username='{subject}'")) == 1)
     check('personal allowance is five dollars', allowance() == 5)
 
+    maas_url, maas_client = host_client()
+
     def maas(path, body=None, who=subject, method=None):
-        req = urllib.request.Request('http://127.0.0.1:18086' + path,
+        req = urllib.request.Request(maas_url + path,
              None if body is None else json.dumps(body).encode(), method=method,
              headers={'Content-Type': 'application/json', 'X-MaaS-Username': who,
                       'X-MaaS-Group': '["system:authenticated"]'})
         try:
-            with noauth.open(req, timeout=15) as response:
+            with maas_client.open(req, timeout=15) as response:
                 return response.status, json.load(response)
         except urllib.error.HTTPError as error:
             return error.code, None

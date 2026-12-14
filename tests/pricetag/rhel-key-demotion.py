@@ -15,6 +15,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
+from maas_transport import host_client
 from metering_admin import request as management, NoRedirect
 
 
@@ -29,12 +30,12 @@ def main():
     origin = next(line.split('=', 1)[1] for line in Path('/etc/praxis-pricetag/metering.env').read_text().splitlines() if line.startswith('MANAGEMENT_PUBLIC_ORIGIN='))
     tls = ssl.create_default_context(cafile='/etc/praxis-pricetag/ca.pem')
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(), urllib.request.HTTPSHandler(context=tls), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-    local = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    maas_url, local = host_client()
     subjects = ['demo-demote-' + uuid.uuid4().hex[:12], 'demo-owner-' + uuid.uuid4().hex[:12]]
     keys, created = [], []
     def maas(subject, method, path, body=None, admin=False):
         groups = ['system:authenticated'] + (['single-server-admin'] if admin else [])
-        req = urllib.request.Request('http://127.0.0.1:18086/v1/api-keys' + path,
+        req = urllib.request.Request(maas_url + '/v1/api-keys' + path,
             None if body is None else json.dumps(body).encode(), method=method,
             headers={'X-MaaS-Username': subject, 'X-MaaS-Group': json.dumps(groups), 'Content-Type': 'application/json'})
         with local.open(req, timeout=15) as response:

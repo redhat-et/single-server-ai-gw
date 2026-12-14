@@ -8,8 +8,9 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-REVISION = 'e4ba826d5b1469d7f1167428792e498ffb4d92c7'
+REVISION = '20fa70499a0b02e49d0d54abae99854c77760e7c'
 SOURCE = 'https://github.com/redhat-et/pricetag-metering'
+CATALOG_LABEL = 'io.enmaas.pricetag.model-catalog-source'
 
 
 def default_tag(revision):
@@ -18,6 +19,65 @@ def default_tag(revision):
     # revision actually built keeps a --revision override from landing
     # under a stale label.
     return 'localhost/pricetag-metering:standalone-' + revision[:7]
+
+
+def declares_standalone_catalog(dockerfile):
+    """Recognize the literal PriceTag label on the final image stage."""
+    if dockerfile.is_symlink():
+        return False
+    try:
+        # Read bytes without universal-newline translation. A lone CR must
+        # not become a newline that Podman would not treat as one.
+        text = dockerfile.read_bytes().decode('utf-8-sig')
+    except (OSError, UnicodeError):
+        return False
+
+    # Accept only the declared LF/CRLF physical-line contract. Reject lone CR
+    # and any other control character or whitespace form before the limited
+    # instruction scan, rather than silently normalizing it into valid syntax.
+    if '\r' in text:
+        if re.search(r'\r(?!\n)', text):
+            return False
+        text = text.replace('\r\n', '\n')
+    for character in text:
+        if character in ' \t\n':
+            continue
+        if (character.isspace() or ord(character) < 0x20 or ord(character) == 0x7f
+                or '\x80' <= character <= '\x9f'):
+            return False
+
+    lines = text.split('\n')
+    final_stage = False
+    declarations = []
+    for line in lines:
+        line = line.strip(' \t')
+        if not line:
+            continue
+        if line.startswith('#'):
+            if re.match(r'#[ \t]*(?:escape|syntax)[ \t]*=', line, re.IGNORECASE):
+                return False
+            continue
+        # The declared contract uses plain single-line instructions. Decline
+        # more complex syntax rather than mistaking embedded text for a label.
+        if line.endswith('\\') or '<<' in line:
+            return False
+        parts = re.split(r'[ \t]+', line, maxsplit=1)
+        if len(parts) != 2:
+            continue
+        instruction, arguments = parts
+        if instruction.upper() == 'FROM':
+            final_stage = True
+            declarations.clear()
+        elif instruction.upper() == 'LABEL':
+            # Restrict keys to literal assignments so an escaped or quoted
+            # spelling cannot shadow the declaration we recognize.
+            label = re.fullmatch(r"""([A-Za-z0-9._-]+)=("[^"\\]*"|'[^'\\]*'|[^ \t"'\\]+)""", arguments)
+            if label is None:
+                declarations.append(None)
+            elif label[1] == CATALOG_LABEL:
+                declarations.append(label[2])
+
+    return final_stage and declarations in (['standalone-file'], ['"standalone-file"'], ["'standalone-file'"])
 
 
 def main():
@@ -43,6 +103,8 @@ def main():
         command = ['podman', 'build', '--label', 'org.opencontainers.image.revision=' + args.revision,
                    '--label', 'org.opencontainers.image.source=' + SOURCE,
                    '-f', str(ROOT / 'configs/pricetag/Containerfile.metering'), '-t', args.tag]
+        if declares_standalone_catalog(context / 'Dockerfile'):
+            command.extend(['--label', CATALOG_LABEL + '=standalone-file'])
         if args.platform:
             command.extend(['--platform', args.platform])
         subprocess.run([*command, str(context)], check=True)

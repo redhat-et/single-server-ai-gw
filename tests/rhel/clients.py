@@ -15,6 +15,15 @@ from harness import configuration
 
 
 class ClientsTest(unittest.TestCase):
+    def setUp(self):
+        # Native CI has no OpenCode binary, so ordinary configuration tests
+        # stub the capability probe; tests/pricetag/unit.py keeps the real
+        # probe behavior under dedicated supported/legacy/failure tests.
+        probe = patch.object(harness, '_opencode_standalone_support',
+                             return_value=('--standalone',))
+        probe.start()
+        self.addCleanup(probe.stop)
+
     def test_custom_route_prefix_selects_the_native_api_without_exposing_upstream_keys(self):
         for name, api in (('codex', 'openai'), ('opencode', 'openai'), ('claude-code', 'anthropic')):
             command, env = configuration(name, api, 'model-id', 'https://gateway.test:8443', 'caller',
@@ -60,11 +69,19 @@ class ClientsTest(unittest.TestCase):
             result = subprocess.run([sys.executable, str(Path(harness.__file__)), "opencode",
                 "--model", "qwen3.8-27b-int4", "--url", "https://gateway.test:8443",
                 "--token-file", str(token), "--print-config"], capture_output=True, text=True,
-                env={**os.environ, "HOME": directory}, check=True)
+                env={**os.environ, "HOME": directory,
+                     "PATH": directory}, check=True)
             self.assertNotIn(token.read_text(), result.stdout + result.stderr)
             selected = json.loads(result.stdout)
             config = json.loads(selected["environment"]["OPENCODE_CONFIG_CONTENT"])
             self.assertEqual(config["provider"]["praxis"]["options"]["apiKey"], "[caller]")
+            self.assertNotIn("--standalone", selected["command"])
+            self.assertIn("preview only:", result.stderr)
+            self.assertIn("checked again at launch", result.stderr)
+            launch = subprocess.run([sys.executable, str(Path(harness.__file__)), "opencode"],
+                capture_output=True, text=True, env={**os.environ, "PATH": directory})
+            self.assertEqual(launch.returncode, 2)
+            self.assertIn("not launching without confirming", launch.stderr)
 
     def test_qwen_menu_configuration_uses_exact_served_id_and_limits(self):
         for model, context in (("qwen3-8b", 16384), ("qwen3.8-27b-int4", 32768)):

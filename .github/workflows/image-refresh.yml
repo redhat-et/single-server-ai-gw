@@ -1,0 +1,96 @@
+name: Quay image digest refresh
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    concurrency:
+      group: image-updater-tests-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install updater dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-yaml skopeo
+      - name: Test updater
+        run: python3 -m unittest discover -s tests/ci -p 'test_*.py'
+
+  refresh:
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.repository == 'redhat-et/enmaas-mini' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: quay-image-digest-refresh
+      cancel-in-progress: false
+    steps:
+      - name: Check out main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Check out Helm main catalog
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: redhat-et/enmaas-helm
+          ref: main
+          path: _image-catalog
+          persist-credentials: false
+      - name: Install updater dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-yaml skopeo
+      - name: Refresh immutable image digests
+        run: |
+          python3 scripts/ci/update_images.py \
+            --catalog _image-catalog/charts/enmaas/values.yaml \
+            --catalog-revision "$(git -C _image-catalog rev-parse HEAD)" \
+            --report "$RUNNER_TEMP/image-refresh-report.md" \
+            --apply
+      - name: Publish scan report
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/image-refresh-report.md" ]; then
+            cat "$RUNNER_TEMP/image-refresh-report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Collect tracked publication assets
+        id: assets
+        run: |
+          delimiter="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+          {
+            echo "paths<<$delimiter"
+            git ls-files -- . ':(exclude).github/workflows/**'
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+      - name: Create or update aggregate pull request
+        uses: peter-evans/create-pull-request@271a8d0340265f705b14b6d32b9829c1cb33d45e # v7.0.8
+        with:
+          token: ${{ github.token }}
+          branch: automation/quay-image-digests
+          base: main
+          title: 'chore: refresh Quay image digests'
+          commit-message: 'chore: refresh Quay image digests'
+          body-path: ${{ runner.temp }}/image-refresh-report.md
+          add-paths: ${{ steps.assets.outputs.paths }}

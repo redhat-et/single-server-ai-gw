@@ -8,6 +8,13 @@ paths. Preserving the paths keeps existing relative links valid on the site.
 
 The repository README is staged as the site home. It is also the published
 landing page, so the site does not maintain a second copy of the overview.
+
+This site publishes the Mini repository's operator and test runbooks, plus the
+bootc image guides that live next to their image sources. The user-facing
+deployment and usage guides are maintained and published from
+``redhat-et/enmaas-docs``; only their GitHub and Pages URLs appear here.
+Internal documents listed in ``EXCLUDED_SOURCES`` stay in the repository but
+are never staged.
 """
 
 from __future__ import annotations
@@ -33,6 +40,8 @@ PUBLISHED_TESTING_DOCS = frozenset(
         "docs/testing/README.md",
         "docs/testing/aws.md",
         "docs/testing/aws-operations.md",
+        "docs/testing/terraform/README.md",
+        "docs/testing/terraform/testing-story.md",
         "docs/testing/mocked-provider.md",
         "docs/testing/pricetag.md",
         "docs/testing/aws-pricetag.md",
@@ -41,6 +50,17 @@ PUBLISHED_TESTING_DOCS = frozenset(
         "docs/testing/external-services/observability-rhel.md",
         "docs/testing/external-services/monitoring.md",
         "docs/testing/external-services/three-host-install.md",
+        "docs/testing/external-services/benchmark.md",
+        "docs/testing/external-services/database-profiling.md",
+        "docs/testing/external-services/providers.md",
+        "docs/testing/external-services/keycloak-users.md",
+        "docs/testing/external-services/topology.md",
+        "docs/testing/external-services/certificates.md",
+        "docs/testing/external-services/security-acceptance.md",
+        "docs/testing/external-services/local-dashboards.md",
+        "docs/testing/external-services/report.md",
+        "docs/testing/external-services/storage.md",
+        "docs/testing/external-services/local-podman.md",
         "docs/testing/external-services/aws.md",
         "docs/testing/external-services/infrastructure.md",
         "docs/testing/external-services/operator-access.md",
@@ -50,7 +70,14 @@ PUBLISHED_TESTING_DOCS = frozenset(
         "docs/testing/external-services/network.md",
     )
 )
-EXCLUDED_SOURCES: tuple[Path, ...] = ()
+EXCLUDED_SOURCES: tuple[Path, ...] = (
+    # Internal architecture decision record with live account and ARN details.
+    ROOT / "docs/development/enmaas-vs-mini-production-readiness.md",
+    # Internal EnMaaS production-topology visualizer assets: real cluster
+    # hosts, service-account paths and secret names. Kept for maintainers under
+    # docs/architecture/, never staged with any sibling asset.
+    ROOT / "docs/architecture",
+)
 
 
 def markdown_files(source: Path) -> list[Path]:
@@ -140,6 +167,8 @@ def stage_docs(destination: Path = STAGE) -> int:
 
     static_staged: set[str] = set()
     for source in static_pages():
+        if any(source.is_relative_to(excluded) for excluded in EXCLUDED_SOURCES):
+            continue
         target = destination / source.relative_to(ROOT)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
