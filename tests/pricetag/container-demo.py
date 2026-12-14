@@ -8,6 +8,7 @@ import ipaddress
 import os
 from pathlib import Path
 import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -33,6 +34,17 @@ def run(command, **options):
 
 def podman(*args):
     return run(['podman', *args])
+
+
+def management_target(container):
+    """Pin the rootful fixture identity for bootstrap and its helper processes."""
+    identity = podman('container', 'inspect', '--format', '{{.Id}}', container)
+    if not re.fullmatch(r'[0-9a-f]{64}', identity):
+        raise ValueError('expected an immutable metering container ID')
+    fd = os.open(str(DEPLOY / 'rootful-management-container'),
+                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as output:
+        output.write(identity + '\n')
 
 
 def ready(url):
@@ -227,6 +239,7 @@ def main():
                       '-p', '127.0.0.1:18087:8080', '--env-file', DEPLOY / 'metering.env',
                       '-v', str(DEPLOY / 'catalog') + ':/etc/gateway-catalog:ro,Z', *metering_mounts)
         ready('http://127.0.0.1:18087/ready')
+        management_target(meter)
         stage = 'bootstrap APIs'
         run([sys.executable, ROOT / 'scripts/pricetag/maas-key', 'create', '--subject', 'admin',
              '--admin', '--name', 'admin', '--output', ADMIN / 'admin.key'])

@@ -8,6 +8,7 @@ import subprocess
 import json
 import contextlib
 import io
+import tempfile
 
 spec = importlib.util.spec_from_file_location('container_demo', Path(__file__).with_name('container-demo.py'))
 demo = importlib.util.module_from_spec(spec)
@@ -139,6 +140,24 @@ class DatabaseIdentityTests(unittest.TestCase):
 
 
 class BootstrapTests(unittest.TestCase):
+    def test_rootful_management_target_is_private_immutable_and_not_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(demo, 'DEPLOY', root), patch.object(demo, 'podman', return_value='a' * 64) as podman:
+                demo.management_target('pricetag-ci-test-metering')
+                target = root / 'rootful-management-container'
+                self.assertEqual(target.read_text(), 'a' * 64 + '\n')
+                self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(podman.call_args.args, ('container', 'inspect', '--format', '{{.Id}}', 'pricetag-ci-test-metering'))
+                with self.assertRaises(FileExistsError): demo.management_target('other')
+
+    def test_rootful_management_rejects_invalid_inspect_identity_before_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(demo, 'DEPLOY', root), patch.object(demo, 'podman', return_value='invalid'):
+                with self.assertRaises(ValueError): demo.management_target('fixture')
+            self.assertFalse((root / 'rootful-management-container').exists())
+
     def test_sql_uses_stdin_and_readiness_is_checked_before_and_after(self):
         events = []
         with patch.object(demo, 'wait_database', side_effect=lambda *a, **k: events.append(('ready', k))), \

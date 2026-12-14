@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import stat
 import subprocess
 import urllib.request
 
@@ -15,6 +16,29 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     """Shared by non-management browser/OIDC callers."""
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def management_command():
+    """Production rootless target, or an explicit root-owned fixture identity."""
+    target = DEPLOY / 'rootful-management-container'
+    try:
+        fd = os.open(str(target), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        uid = pwd.getpwnam('praxis-svc').pw_uid
+        return ['/usr/bin/sudo', '-u', 'praxis-svc', '/usr/bin/env',
+                'XDG_RUNTIME_DIR=/run/user/' + str(uid),
+                '/usr/bin/podman', '--remote=false', 'exec', '-i', 'pricetag-metering']
+    with os.fdopen(fd) as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            raise ValueError('rootful management target must be a root-private regular file')
+        container = source.read(256).strip()
+    if not re.fullmatch(r'[0-9a-f]{64}', container):
+        raise ValueError('rootful management target must contain an immutable container ID')
+    # The disposable rootful demo has no containers in praxis-svc storage.
+    # Its root-private target persists across CLI subprocesses; it is never
+    # inferred from an engine error, an environment variable or a host port.
+    return ['/usr/bin/podman', '--remote=false', 'exec', '-i', container]
 
 
 def request(method, resource, payload=None):
@@ -41,11 +65,8 @@ def request(method, resource, payload=None):
     lines.append('header = "Content-Type: application/json"')
     if payload is not None:
         lines.append('data = ' + json.dumps(json.dumps(payload)))
-    uid = pwd.getpwnam('praxis-svc').pw_uid
     try:
-        result = subprocess.run(['/usr/bin/sudo', '-u', 'praxis-svc', '/usr/bin/env',
-            'XDG_RUNTIME_DIR=/run/user/' + str(uid),
-            '/usr/bin/podman', '--remote=false', 'exec', '-i', 'pricetag-metering', '/usr/bin/curl',
+        result = subprocess.run([*management_command(), '/usr/bin/curl',
             '--disable', '--silent', '--show-error', '--fail', '--max-time', '30',
             '--proxy', '', '--noproxy', '*', '--proto', '=http', '--config', '-'],
             input='\n'.join(lines) + '\n', text=True, capture_output=True, check=True,

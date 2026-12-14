@@ -121,6 +121,13 @@ port 18087. The supported UBI minimal images supply curl; a missing executable
 or unavailable runtime fails closed with no host HTTP fallback. The container
 and `praxis-svc` account remain trusted authorities. This applies to registry
 registration, rollback, explicit price recovery and the other management helpers.
+The disposable CI demo uses a separate rootful Podman store with generated
+container names. It records the metering container's immutable ID in a root-owned
+`0600` regular file, `/etc/praxis-pricetag/rootful-management-container`, so
+bootstrap and helper subprocesses use that protected local target. The normal
+installation defaults to `praxis-svc`; it never switches runtimes after an error.
+Symlinks, non-private files and non-ID targets fail closed. This fixture does not
+restore a host-HTTP bearer path.
 
 The pinned PriceTag management API has no price-row DELETE. Journals record
 whether a price was absent and the compensating PUT. A failed first registration
