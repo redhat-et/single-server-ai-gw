@@ -397,7 +397,7 @@ def refresh_model_files(settings, name="pricetag"):
     """Rebuild native routes while retaining the deployed authentication boundary."""
     import yaml
     from provider_config import render
-    from unified_config import active, validate
+    from unified_config import validate
     sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
     from gateway import render as gateway
     from maas_transport import VALIDATE_PATH, origin, prepared_tls
@@ -408,7 +408,7 @@ def refresh_model_files(settings, name="pricetag"):
         raise ValueError('Unknown prepared Praxis family')
     render_options = {'maas_validate_url': origin(secure) + VALIDATE_PATH,
                       'body_authoritative': praxis_body_authoritative(family)}
-    from model_registry import FIELDS, model_entry, patch_gateway, registry_clusters
+    from model_registry import FIELDS, model_entry, patch_gateway
     old_models = validate(json.loads((DEPLOY / 'models.json').read_text()))
     registry_path = DEPLOY / 'registry/models.json'
     managed = json.loads(registry_path.read_text()) if registry_path.exists() else []
@@ -431,24 +431,7 @@ def refresh_model_files(settings, name="pricetag"):
         raise ValueError('Refresh only accepts models owned by the selected provider')
     providers = json.loads((STATE / 'providers.json').read_text())
     def native_gateway(config, definitions):
-        if not managed or active(definitions, config, 'openai'):
-            return gateway(config, definitions, **render_options)
-        # If private models are the only OpenAI routes, retain the canonical
-        # admission/filter scaffold while stripping the managed overlay. The
-        # empty native renderer otherwise omits filters needed for replay.
-        seed = managed[0]
-        scaffold = copy.deepcopy(config)
-        chain = next(c for c in scaffold['filter_chains'] if c['name'] == 'openai')
-        for kind, cluster in zip(('load_balancer', 'credential_injection'), registry_clusters(seed)):
-            filters = [f for f in chain['filters'] if f['filter'] == kind]
-            if len(filters) > 1:
-                raise ValueError('Ambiguous registry scaffold filters')
-            if not filters:
-                filters = [{'filter': kind, 'clusters': []}]
-                chain['filters'].extend(filters)
-            filters[0]['clusters'].append(cluster)
-        seeded = definitions + [model_entry(seed)]
-        return patch_gateway(gateway(scaffold, seeded, **render_options), seed, None, seeded)
+        return gateway(config, definitions, **render_options)
 
     # Refuse to overwrite native-chain edits made outside the provider helper.
     expected = {c['name']: c for c in native_gateway(providers, native_models)['filter_chains']}

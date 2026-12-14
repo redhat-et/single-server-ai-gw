@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
+sys.path.insert(0, str(ROOT / 'scripts/common'))
 try:
     import model_registry as registry
 except ImportError:
@@ -86,6 +87,75 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(registry.pending_transactions(self.root / 'registry/transactions'), [])
         self.assertEqual(self.secrets, {'existing'})
 
+    def test_first_private_model_on_actual_anthropic_only_render(self):
+        import yaml
+        from provider_config import render
+        from gateway import render as gateway
+        for authoritative in (False, True):
+            original = render(yaml.safe_load((ROOT / 'configs/all-in-one/shared-gateway.yaml').read_text()),
+                              vllm=False, openai=False, anthropic=True)
+            models = [dict(id='anthropic/fixture', model='fixture', provider='anthropic',
+                           apis=['anthropic'], context=8192, output=2048)]
+            before = gateway(original, models, body_authoritative=authoritative,
+                             maas_validate_url='https://pricetag-maas:8080/internal/v1/api-keys/validate')
+            after = registry.patch_gateway(before, None, DEFINITION, models)
+            chains = {c['name']: c for c in after['filter_chains']}
+            old = {c['name']: c for c in before['filter_chains']}
+            self.assertEqual(chains['anthropic'], old['anthropic'])
+            fs = chains['openai']['filters']
+            self.assertEqual(registry.one(fs, 'api_key_auth'), registry.one(old['openai']['filters'], 'api_key_auth'))
+            self.assertEqual(registry.one(fs, 'model_access')['models'], [DEFINITION['model']])
+            route = registry.one(fs, 'intelligent_route')
+            self.assertEqual(route['candidates'][0]['name'], DEFINITION['id'])
+            self.assertEqual(bool(route.get('body_authoritative')), authoritative)
+            self.assertEqual(registry.one(fs, 'load_balancer')['clusters'], [registry.registry_clusters(DEFINITION)[0]])
+            restored = registry.patch_gateway(after, DEFINITION, None, models + [registry.model_entry(DEFINITION)])
+            self.assertEqual(restored, before)
+
+    def test_rollback_unlink_sync_failure_keeps_guard_for_both_paths(self):
+        store = self.make_store()
+        state = self.root / 'registry/models.json'
+        sync = registry.sync_directory
+        def fail_unlink_sync(path):
+            if path == state.parent and not state.exists():
+                raise OSError('injected unlink directory sync failure')
+            sync(path)
+        store.helpers.activate_gateway = lambda: (_ for _ in ()).throw(RuntimeError('activation failure'))
+        with patch.object(registry, 'sync_directory', side_effect=fail_unlink_sync), self.assertRaises(OSError):
+            store.change(DEFINITION['id'], DEFINITION, 'key')
+        manifest, = registry.pending_transactions(self.root / 'registry/transactions')
+        self.assertTrue((manifest.parent / 'recovery-required').exists())
+        self.assertEqual(json.loads(manifest.read_text())['status'], 'pending')
+        with patch.object(registry, 'sync_directory', side_effect=fail_unlink_sync), self.assertRaises(OSError):
+            registry.recover_transaction(manifest, store.helpers, store.prices)
+        self.assertTrue((manifest.parent / 'recovery-required').exists())
+        store.helpers.activate_gateway = lambda: None
+        registry.recover_transaction(manifest, store.helpers, store.prices)
+        self.assertFalse((manifest.parent / 'recovery-required').exists())
+
+    def test_rollback_syncs_unlink_before_terminal_journal(self):
+        store = self.make_store()
+        state = self.root / 'registry/models.json'
+        sync, write = registry.sync_directory, registry.journal_write
+        events = []
+        def synced(path):
+            if path == state.parent and not state.exists(): events.append('unlink-sync')
+            sync(path)
+        def journal(path, value):
+            if value['status'] == 'rolled_back':
+                self.assertIn('unlink-sync', events)
+                events.append('rolled_back')
+            write(path, value)
+        calls = []
+        def activate():
+            calls.append(1)
+            if len(calls) == 1: raise RuntimeError('activation')
+        store.helpers.activate_gateway = activate
+        with patch.object(registry, 'sync_directory', side_effect=synced), \
+             patch.object(registry, 'journal_write', side_effect=journal), self.assertRaises(RuntimeError):
+            store.change(DEFINITION['id'], DEFINITION, 'key')
+        self.assertLess(events.index('unlink-sync'), events.index('rolled_back'))
+
     def tls_identity(self, directory):
         directory.mkdir(parents=True, exist_ok=True)
         with patch.object(registry, 'read_private', side_effect=lambda p: Path(p).read_text().strip()), \
@@ -106,6 +176,127 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'incomplete'):
             registry.ensure_tls(directory)
         self.assertEqual(before[paths[1]], paths[1].read_bytes())
+
+    def test_explicit_tls_renewal_validates_pair_and_rolls_back_failed_activation(self):
+        directory, replacement = self.root / 'registry', self.root / 'replacement'
+        self.tls_identity(directory)
+        self.tls_identity(replacement)
+        before = {name: (directory / name).read_bytes() for name in ('tls.pem', 'tls-key.pem')}
+        calls = []
+        def activate():
+            registry.server_tls_context(directory)  # Always a matching pair at activation.
+            calls.append((directory / 'tls.pem').read_bytes())
+            if len(calls) == 1: raise RuntimeError('restart failed')
+        with patch.object(registry, 'DEPLOY', self.root), \
+             patch.object(registry, 'GATEWAY_LOCK', self.root / 'gateway.lock'), \
+             patch.object(registry, 'read_private', side_effect=lambda p: Path(p).read_text().strip()), \
+             patch.object(registry.os, 'fchown'), patch.object(registry, 'activate_registry', side_effect=activate):
+            with self.assertRaisesRegex(RuntimeError, 'restart failed'):
+                registry.renew_tls(replacement / 'tls.pem', replacement / 'tls-key.pem')
+            self.assertEqual({name: (directory / name).read_bytes() for name in before}, before)
+            registry.renew_tls(replacement / 'tls.pem', replacement / 'tls-key.pem')
+        self.assertEqual((directory / 'tls.pem').read_bytes(), (replacement / 'tls.pem').read_bytes())
+        self.assertEqual((directory / 'tls-key.pem').read_bytes(), (replacement / 'tls-key.pem').read_bytes())
+        self.assertEqual(registry.pending_transactions(directory / 'tls-transactions'), [])
+
+    def test_tls_renewal_rejects_mismatched_key_before_installed_writes(self):
+        directory, replacement = self.root / 'registry', self.root / 'replacement'
+        self.tls_identity(directory)
+        self.tls_identity(replacement)
+        before = (directory / 'tls.pem').read_bytes()
+        with patch.object(registry, 'DEPLOY', self.root), \
+             patch.object(registry, 'GATEWAY_LOCK', self.root / 'gateway.lock'), \
+             patch.object(registry, 'read_private', side_effect=lambda p: Path(p).read_text().strip()), \
+             patch.object(registry.os, 'fchown'), \
+             patch.object(registry, 'activate_registry', side_effect=AssertionError('invalid pair activated')):
+            with self.assertRaises(registry.ssl.SSLError):
+                registry.renew_tls(replacement / 'tls.pem', directory / 'tls-key.pem')
+        self.assertEqual((directory / 'tls.pem').read_bytes(), before)
+        self.assertFalse((directory / 'tls-transactions').exists())
+
+    def test_tls_renewal_rejects_wrong_names_and_near_expiry(self):
+        directory, replacement = self.root / 'registry', self.root / 'replacement'
+        self.tls_identity(directory)
+        self.tls_identity(replacement)
+        before = (directory / 'tls.pem').read_bytes()
+        for san, days in (('DNS:wrong.example,IP:127.0.0.1', '365'),
+                          ('DNS:localhost,IP:127.0.0.2', '365'),
+                          ('DNS:localhost,IP:127.0.0.1', '1')):
+            registry.subprocess.run(['openssl', 'req', '-x509', '-key', str(replacement / 'tls-key.pem'),
+                '-out', str(replacement / 'tls.pem'), '-days', days, '-subj', '/CN=localhost',
+                '-addext', 'subjectAltName=' + san], check=True, capture_output=True)
+            with self.subTest(san=san, days=days), patch.object(registry, 'DEPLOY', self.root), \
+                 patch.object(registry, 'GATEWAY_LOCK', self.root / 'gateway.lock'), \
+                 patch.object(registry, 'read_private', side_effect=lambda p: Path(p).read_text().strip()), \
+                 patch.object(registry.os, 'fchown'), \
+                 patch.object(registry, 'activate_registry', side_effect=AssertionError('invalid identity activated')):
+                with self.assertRaises((ValueError, registry.subprocess.CalledProcessError)):
+                    registry.renew_tls(replacement / 'tls.pem', replacement / 'tls-key.pem')
+            self.assertEqual((directory / 'tls.pem').read_bytes(), before)
+
+    def test_tls_renewal_crash_can_restore_previous_pair(self):
+        directory, replacement = self.root / 'registry', self.root / 'replacement'
+        self.tls_identity(directory)
+        self.tls_identity(replacement)
+        before = {name: (directory / name).read_bytes() for name in ('tls.pem', 'tls-key.pem')}
+        def crash(): raise SystemExit('interrupted restart')
+        with patch.object(registry, 'DEPLOY', self.root), \
+             patch.object(registry, 'GATEWAY_LOCK', self.root / 'gateway.lock'), \
+             patch.object(registry, 'read_private', side_effect=lambda p: Path(p).read_text().strip()), \
+             patch.object(registry.os, 'fchown'), patch.object(registry, 'activate_registry', side_effect=crash):
+            with self.assertRaises(SystemExit):
+                registry.renew_tls(replacement / 'tls.pem', replacement / 'tls-key.pem')
+            manifest, = registry.pending_transactions(directory / 'tls-transactions')
+            # A crash may leave either file new; recovery handles partial replacement.
+            (directory / 'tls.pem').write_bytes((replacement / 'tls.pem').read_bytes())
+            helpers = SimpleNamespace(relabel=lambda paths: None,
+                                      activate_gateway=lambda: registry.server_tls_context(directory))
+            registry.recover_transaction(manifest, helpers, lambda *args: self.fail('TLS recovery must not use prices'))
+        self.assertEqual({name: (directory / name).read_bytes() for name in before}, before)
+
+    def test_service_runtime_is_copied_and_refreshed_without_checkout_dependency(self):
+        source, installed = self.root / 'checkout', self.root / 'installed'
+        for relative in ('scripts/pricetag', 'scripts/common', 'configs'):
+            registry.shutil.copytree(ROOT / relative, source / relative,
+                                     ignore=registry.shutil.ignore_patterns('__pycache__', '*.pyc'))
+        lstat = Path.lstat
+        def root_parent(path, *args, **kwargs):
+            info = lstat(path, *args, **kwargs)
+            if path in (installed, *installed.parents):
+                return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
+            return info
+        with patch.object(registry, 'ROOT', source), patch.object(registry, 'INSTALL_ROOT', installed), \
+             patch.object(Path, 'lstat', root_parent), patch.object(registry.os, 'chown'):
+            first = registry.stage_runtime()
+            asset = source / 'scripts/pricetag/registry-web/index.html'
+            original = asset.read_bytes()
+            asset.write_text('changed checkout asset')
+            second = registry.stage_runtime()
+        self.assertNotEqual(first, second)
+        self.assertEqual((first.parent / 'registry-web/index.html').read_bytes(), original)
+        self.assertEqual((second.parent / 'registry-web/index.html').read_text(), 'changed checkout asset')
+        registry.shutil.rmtree(source)
+        result = registry.subprocess.run([sys.executable, '-I', str(first), '--help'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('renew-tls', result.stdout)
+        code = ('import runpy,sys; from pathlib import Path; '
+                'sys.path.insert(0,str(Path(sys.argv[1]).parent)); '
+                'm=runpy.run_path(sys.argv[1]); '
+                'h=m["load_helpers"](); assert h.PRESETS; '
+                'assert (m["ASSETS"]/"index.html").is_file(); '
+                'm["patch_gateway"](*__import__("json").load(sys.stdin))')
+        result = registry.subprocess.run([sys.executable, '-I', '-c', code, str(first)],
+            input=json.dumps([self.gateway, None, DEFINITION, MODELS]), capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for path in installed.rglob('*'):
+            self.assertFalse(path.is_symlink())
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o755 if path.is_dir() else 0o644)
+
+    def test_service_runtime_rejects_writable_parent(self):
+        installed = self.root / 'installed'
+        with patch.object(registry, 'INSTALL_ROOT', installed), self.assertRaisesRegex(ValueError, 'root-controlled'):
+            registry.stage_runtime()
+        self.assertFalse(installed.exists())
 
     def test_readiness_authenticates_the_tls_server_before_sending_bearer(self):
         trusted = self.root / 'trusted/registry'
@@ -569,6 +760,76 @@ class RegistryTests(unittest.TestCase):
         store.remove(DEFINITION['id'])
         self.assertEqual(self.secrets, original_secrets, 'committed secrets remain for backup replay')
 
+    def test_cleanup_retry_after_engine_outage_does_not_replay_files_or_prices(self):
+        store = self.make_store()
+        service = store.helpers.service
+        def unavailable(*args, **kwargs):
+            if args[:3] == ('podman', 'secret', 'exists'):
+                return SimpleNamespace(returncode=125)
+            return service(*args, **kwargs)
+        store.helpers.service = unavailable
+        calls = []
+        def activate():
+            calls.append(1)
+            if len(calls) == 1: raise RuntimeError('activation')
+        store.helpers.activate_gateway = activate
+        with self.assertRaises(RuntimeError): store.change(DEFINITION['id'], DEFINITION, 'key')
+        manifest, = (self.root / 'registry/transactions').glob('*/manifest.json')
+        journal = json.loads(manifest.read_text())
+        self.assertEqual(journal['status'], 'rolled_back')
+        self.assertEqual(journal['candidate_cleanup'], 'pending')
+        self.assertIn(journal['metadata']['candidate_secret'], self.secrets)
+        store.helpers.service = service
+        store.helpers.activate_gateway = lambda: self.fail('cleanup retry must not restart')
+        def prices(*args): self.fail('cleanup retry must not restore historical prices')
+        registry.recover_transaction(manifest, store.helpers, prices)
+        registry.recover_transaction(manifest, store.helpers, prices)
+        self.assertEqual(self.secrets, {'existing'})
+        self.assertEqual(json.loads(manifest.read_text())['candidate_cleanup'], 'complete')
+
+    def test_failed_first_price_claim_can_be_reused_by_another_alias(self):
+        store = self.make_store()
+        calls = []
+        def activate():
+            calls.append(1)
+            if len(calls) == 1: raise RuntimeError('activation')
+        store.helpers.activate_gateway = activate
+        with self.assertRaises(RuntimeError): store.change(DEFINITION['id'], DEFINITION, 'key')
+        self.assertEqual(self.price_rows[0]['Provider'], registry.UNCLAIMED_PRICE)
+        replacement = dict(DEFINITION, id='local/retry')
+        store.change(replacement['id'], replacement, 'key')
+        store.remove(replacement['id'])
+        with self.assertRaisesRegex(ValueError, 'unmanaged price'):
+            store.change(DEFINITION['id'], DEFINITION, 'key')
+
+    def test_explicit_recovery_releases_ambiguous_new_price_claim(self):
+        store = self.make_store()
+        store.helpers.activate_gateway = lambda: (_ for _ in ()).throw(RuntimeError('unavailable'))
+        prices = store.prices
+        def outage(method, *args):
+            if method == 'GET' and self.price_rows: raise OSError('management unavailable')
+            return prices(method, *args)
+        store.prices = outage
+        with self.assertRaises(RuntimeError): store.change(DEFINITION['id'], DEFINITION, 'key')
+        manifest, = registry.pending_transactions(self.root / 'registry/transactions')
+        self.assertTrue(json.loads(manifest.read_text())['metadata']['price_was_absent'])
+        store.helpers.activate_gateway = lambda: None
+        registry.recover_transaction(manifest, store.helpers, prices)
+        self.assertEqual(self.price_rows[0]['Provider'], registry.UNCLAIMED_PRICE)
+        store.prices = prices
+        replacement = dict(DEFINITION, id='local/recovered')
+        store.change(replacement['id'], replacement, 'key')
+
+    def test_secret_creation_failure_does_not_create_a_compensating_price_row(self):
+        store = self.make_store()
+        service = store.helpers.service
+        def fail(*args, **kwargs):
+            if args[:3] == ('podman', 'secret', 'create'): raise RuntimeError('creation failed')
+            return service(*args, **kwargs)
+        store.helpers.service = fail
+        with self.assertRaises(RuntimeError): store.change(DEFINITION['id'], DEFINITION, 'key')
+        self.assertEqual(self.price_rows, [])
+
     def test_uncertain_candidate_retained_until_successful_recovery(self):
         store = self.make_store()
         def fail(): raise RuntimeError('activation and recovery unavailable')
@@ -607,6 +868,22 @@ class RegistryTests(unittest.TestCase):
         (other / 'manifest.json').unlink()
         self.assertTrue(registry.cleanup_candidate(manifest, journal, store.helpers))
         self.assertNotIn(candidate, self.secrets)
+
+    def test_cleanup_retry_marks_an_already_removed_candidate_complete(self):
+        store = self.make_store()
+        folder = self.root / 'registry/transactions/failed'
+        folder.mkdir(parents=True)
+        manifest = folder / 'manifest.json'
+        journal = dict(status='rolled_back', files=[], candidate_cleanup='pending',
+                       metadata=dict(candidate_secret='already-removed',
+                                     candidate_units=[str(self.root / 'quadlets/pricetag-gateway.container')]))
+        manifest.write_text(json.dumps(journal))
+        def service(*args, **kwargs):
+            self.assertEqual(args[:3], ('podman', 'secret', 'exists'))
+            return SimpleNamespace(returncode=1)
+        store.helpers.service = service
+        registry.recover_transaction(manifest, store.helpers, store.prices)
+        self.assertEqual(json.loads(manifest.read_text())['candidate_cleanup'], 'complete')
 
     def test_candidate_creation_has_durable_transaction_metadata(self):
         store = self.make_store()
@@ -668,6 +945,57 @@ class RegistryTests(unittest.TestCase):
             registry.probe(dict(DEFINITION, endpoint='http://127.0.0.1:' + str(backend.server_port)), 'test-key')
         self.assertEqual(requests, [('/v1/models', 'Bearer test-key')])
         self.assertFalse(any(path == '/redirect-target' for path, _ in requests))
+
+    def test_probe_absolute_deadline_bounds_progressing_headers_and_body(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        for headers in (True, False):
+            closed = threading.Event()
+            class Backend(BaseHTTPRequestHandler):
+                def log_message(self, *args): pass
+                def do_GET(self):
+                    try:
+                        self.connection.settimeout(.5)
+                        if not headers:
+                            self.send_response(200)
+                            self.send_header('Content-Length', '10000')
+                            self.end_headers()
+                        for _ in range(100):
+                            self.wfile.write(b'x' if headers else b' ')
+                            self.wfile.flush()
+                            time.sleep(.01)
+                    except OSError:
+                        pass
+                    finally: closed.set()
+            backend = ThreadingHTTPServer(('127.0.0.1', 0), Backend)
+            threading.Thread(target=backend.serve_forever, daemon=True).start()
+            try:
+                item = dict(DEFINITION, endpoint='http://127.0.0.1:' + str(backend.server_port))
+                started = time.monotonic()
+                with patch.object(registry, 'PROBE_TIMEOUT', .12), self.assertRaises(ValueError):
+                    registry.probe(item, 'synthetic-key')
+                self.assertLess(time.monotonic() - started, .6)
+                self.assertTrue(closed.wait(.6), 'probe must close its transport before returning')
+            finally:
+                backend.shutdown(); backend.server_close()
+
+    def test_post_rejects_short_valid_json_and_accepts_correct_length(self):
+        class Store:
+            calls = 0
+            def register(self, value): self.calls += 1; return value
+        store = Store()
+        server = registry.make_server(('127.0.0.1', 0), store, 'test-token')
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for length, status in ((4, 400), (2, 200)):
+                with socket.create_connection(server.server_address, timeout=1) as client:
+                    client.sendall(('POST /api/v1/models HTTP/1.1\r\nHost: 127.0.0.1:' + str(server.server_port) +
+                        '\r\nAuthorization: Bearer test-token\r\nContent-Type: application/json\r\nContent-Length: ' +
+                        str(length) + '\r\n\r\n{}').encode())
+                    client.shutdown(socket.SHUT_WR)
+                    self.assertIn((' ' + str(status) + ' ').encode(), client.recv(4096).split(b'\r\n')[0])
+            self.assertEqual(store.calls, 1)
+        finally:
+            server.shutdown(); server.server_close()
 
     def test_idle_and_partial_headers_expire_before_dispatch(self):
         timeout = patch.object(registry, 'REQUEST_TIMEOUT', 0.05, create=True)
@@ -761,10 +1089,14 @@ class RegistryTests(unittest.TestCase):
              patch.object(registry, 'read_private', side_effect=private), patch.object(registry, 'validate_config', return_value=self.config), \
              patch.object(registry.os, 'fchown'), patch.object(registry.secrets, 'token_urlsafe', return_value=token), \
              patch.object(registry, 'sync_directory', side_effect=directory_sync), \
+             patch.object(registry, 'stage_runtime', return_value=Path('/usr/local/lib/praxis-model-registry/release-test/scripts/pricetag/model_registry.py')), \
              patch.object(registry.subprocess, 'run', side_effect=command), contextlib.redirect_stdout(output):
             registry.install(self.root / 'config.json')
             self.assertGreater(store.lists, 0, 'installer must observe authenticated API before success')
         self.assertIn('Local operator registry:', output.getvalue())
+        unit = (self.root / 'systemd/model-registry.service').read_text()
+        self.assertIn('ExecStart=/usr/bin/python3 -I /usr/local/lib/praxis-model-registry/release-test/', unit)
+        self.assertNotIn(str(ROOT), unit)
         self.assertNotIn(['systemctl', 'enable', '--now', 'model-registry.service'], started)
         self.assertEqual(started.count(['systemctl', 'restart', 'model-registry.service']), 1)
 

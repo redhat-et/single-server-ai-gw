@@ -5,6 +5,7 @@ from decimal import Decimal
 import fcntl
 import hashlib
 import hmac
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.machinery
 import importlib.util
@@ -16,6 +17,7 @@ from pathlib import Path
 import pwd
 import re
 import secrets
+import shutil
 import socket
 import ssl
 import stat
@@ -36,7 +38,10 @@ GATEWAY_LOCK = Path('/run/lock/praxis-gateway.lock')
 SYSTEMD_UNITS = Path('/etc/systemd/system')
 REGISTRY_ADDRESS = ('127.0.0.1', 18088)
 REQUEST_TIMEOUT = 30
+PROBE_TIMEOUT = 15
 MAX_CONNECTIONS = 16
+INSTALL_ROOT = Path('/usr/local/lib/praxis-model-registry')
+UNCLAIMED_PRICE = 'registry-unclaimed'
 FIELDS = {'id', 'model', 'endpoint', 'context', 'output', 'credential',
           'input_usd_per_million', 'output_usd_per_million'}
 ID = r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}'
@@ -133,20 +138,39 @@ def confirm_model(item, catalog):
 
 
 def probe(item, key):
-    req = urllib.request.Request(item['endpoint'].rstrip('/') + '/v1/models',
-                                 headers={'Authorization': 'Bearer ' + key})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    # Direct HTTP to a validated IPv4 literal: no DNS, proxies or redirects.
+    # An idle socket timeout alone does not bound a progressing catalog read.
+    address = urlsplit(item['endpoint'])
+    deadline = time.monotonic() + PROBE_TIMEOUT
+    connection = http.client.HTTPConnection(address.hostname, address.port, timeout=PROBE_TIMEOUT)
+    timer = None
     try:
-        with opener.open(req, timeout=15) as response:
+        connection.connect()
+        transport = connection.sock
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError()
+        def expire():
+            try:
+                transport.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        timer = threading.Timer(remaining, expire)
+        timer.daemon = True
+        timer.start()
+        connection.request('GET', '/v1/models', headers={'Authorization': 'Bearer ' + key})
+        with connection.getresponse() as response:
             data = response.read(1048577)
-            if response.status != 200 or len(data) > 1048576:
+            if response.status != 200 or len(data) > 1048576 or time.monotonic() >= deadline:
                 raise ValueError()
         confirm_model(item, json.loads(data))
-    except urllib.error.HTTPError as error:
-        error.close()
-        raise ValueError('authenticated upstream model/context probe failed') from None
     except Exception:
         raise ValueError('authenticated upstream model/context probe failed') from None
+    finally:
+        if timer:
+            timer.cancel()
+            timer.join()
+        connection.close()
 
 
 def provider(item):
@@ -175,6 +199,29 @@ def one(filters, kind):
     return selected[0]
 
 
+def first_openai_chain(current, item):
+    """Canonical first route with the installed authentication boundary."""
+    fs = next(c for c in current['filter_chains'] if c['name'] == 'openai')['filters']
+    import yaml
+    from provider_config import render as providers
+    from gateway import render
+    native = providers(yaml.safe_load((ROOT / 'configs/all-in-one/shared-gateway.yaml').read_text()),
+                       vllm=False, openai=False, anthropic=True)
+    empty = next(c for c in native['filter_chains'] if c['name'] == 'openai')['filters']
+    sanitizer = copy.deepcopy(one(empty, 'headers'))
+    empty[:] = [copy.deepcopy(f) for f in fs if f['filter'] in ('request_id', 'access_log')] + [sanitizer]
+    for kind, cluster in zip(('load_balancer', 'credential_injection'), registry_clusters(item)):
+        empty.append({'filter': kind, 'clusters': [cluster]})
+    authoritative = any(f.get('body_authoritative') for c in current['filter_chains']
+                        for f in c['filters'] if f['filter'] == 'intelligent_route')
+    scaffold = render(native, [model_entry(item)], body_authoritative=authoritative,
+                      maas_validate_url=one(fs, 'api_key_auth')['validate_url'])
+    generated = next(c for c in scaffold['filter_chains'] if c['name'] == 'openai')
+    # Preserve the deployed authentication settings, including custom timeouts.
+    generated['filters'][0] = copy.deepcopy(one(fs, 'api_key_auth'))
+    return generated
+
+
 def patch_gateway(current, previous, selected, base_models):
     """Edit owned entries in the installed config; preserve unrelated filter settings."""
     from_path = str(ROOT / 'scripts/common')
@@ -186,6 +233,12 @@ def patch_gateway(current, previous, selected, base_models):
     updated = copy.deepcopy(current)
     chains = {c['name']: c for c in updated['filter_chains']}
     fs = chains['openai']['filters']
+    if selected and not previous and not any(f['filter'] in ('intelligent_route', 'model_access') for f in fs):
+        # An unused API has an authenticated terminal 404, not routing filters.
+        # Render its first route through the same renderer as installation.
+        generated = first_openai_chain(current, selected)
+        chains['openai']['filters'] = generated['filters']
+        return patch_gateway(updated, selected, selected, base_models + [model_entry(selected)])
     routing = one(fs, 'intelligent_route')
     if routing.get('model_header') != 'X-Gateway-Model':
         raise ValueError('unsupported routing model header')
@@ -209,6 +262,9 @@ def patch_gateway(current, previous, selected, base_models):
             raise ValueError('registry rewrite changed outside registry; review before modifying')
         fs.remove(rewrite)
         for f in (lb, credentials):
+            expected = registry_clusters(previous)[0 if f is lb else 1]
+            if [c for c in f['clusters'] if c['name'] == name] != [expected]:
+                raise ValueError('registry cluster changed outside registry; review before modifying')
             f['clusters'] = [c for c in f['clusters'] if c['name'] != name]
     if selected:
         name = provider(selected) + '-openai'
@@ -238,6 +294,16 @@ def patch_gateway(current, previous, selected, base_models):
                 entry['praxis']['apis'] = ['openai']
             body['data'].append(entry)
         catalogs[0]['body'] = json.dumps(body)
+    if not routing['candidates'] and not access['models']:
+        installed = next(c for c in current['filter_chains'] if c['name'] == 'openai')
+        if not previous or installed != first_openai_chain(current, previous):
+            raise ValueError('private-only OpenAI chain changed outside registry; review before modifying')
+        # model_access rejects an empty allowlist. With no OpenAI routes left,
+        # restore the authenticated unused-API chain rather than an invalid one.
+        fs[:] = [f for f in fs if f['filter'] in (
+            'api_key_auth', 'identity_header_guard', 'reject_upgrade', 'stream_usage_inject',
+            'request_id', 'access_log') or (f['filter'] == 'static_response' and f.get('status') == 200)]
+        fs.append({'filter': 'static_response', 'status': 404, 'body': 'No enabled models'})
     return updated
 
 
@@ -297,6 +363,8 @@ def finish_transaction(manifest, journal, status):
     # The guard remains recoverable even if journal_write publishes a terminal
     # status and then fails its directory sync. Never roll back on that failure.
     journal['status'] = status
+    if journal.get('metadata', {}).get('candidate_secret'):
+        journal['candidate_cleanup'] = 'retained' if status == 'committed' else 'pending'
     journal_write(manifest, journal)
     (manifest.parent / 'recovery-required').unlink(missing_ok=True)
     sync_directory(manifest.parent)
@@ -328,6 +396,8 @@ def commit_files(changes, activate, relabel=lambda paths: None, gid=0, recovery=
         records.append(record)
     manifest = backup / 'manifest.json'
     journal = dict(status='pending', files=records, metadata=metadata or {})
+    if journal['metadata'].get('candidate_secret'):
+        journal['candidate_cleanup'] = 'pending'
     journal_write(manifest, journal)
     atomic_write(backup / 'recovery-required', b'Recovery required until final marker is durable.\n')
     sync_directory(recovery)
@@ -344,6 +414,7 @@ def commit_files(changes, activate, relabel=lambda paths: None, gid=0, recovery=
                 atomic_write(path, entry[0], entry[1])
             else:
                 path.unlink(missing_ok=True)
+                sync_directory(path.parent)
         surviving = [path for path in changes if path.exists()]
         if surviving:
             relabel(surviving)
@@ -364,23 +435,54 @@ def cleanup_candidate(manifest, journal, helpers):
     """Discard only a failed candidate after durable recovery, never old keys."""
     candidate = journal.get('metadata', {}).get('candidate_secret')
     units = journal.get('metadata', {}).get('candidate_units', [])
-    if not candidate or not units or pending_transactions(manifest.parent.parent):
+    if journal['status'] != 'rolled_back':
+        return False
+    if not candidate or journal.get('candidate_cleanup') == 'complete':
+        return True
+    if not units or pending_transactions(manifest.parent.parent):
         return False
     for unit in units:
         if any(line.split(',', 1)[0] == 'Secret=' + candidate for line in Path(unit).read_text().splitlines()):
             return False
     # Creation may not have been reached or its result may have been ambiguous.
     # Inspect before removal; an unavailable engine leaves the metadata intact.
-    result = helpers.service('podman', 'secret', 'inspect', candidate, check=False)
-    if result.returncode != 0:
+    # `exists` distinguishes absence (1) from an unavailable engine (125).
+    result = helpers.service('podman', 'secret', 'exists', candidate, check=False)
+    if result.returncode not in (0, 1):
         return False
-    helpers.service('podman', 'secret', 'rm', candidate, check=True)
+    if result.returncode == 0:
+        helpers.service('podman', 'secret', 'rm', candidate, check=True)
+    journal['candidate_cleanup'] = 'complete'
+    journal_write(manifest, journal)
     return True
+
+
+def restore_price(prices, metadata):
+    # The pinned PriceTag API cannot delete price rows. Release a failed first
+    # claim using a supported PUT, retaining its rates for any recorded usage.
+    value = metadata.get('restore_price')
+    if not value and metadata.get('release_price'):
+        value = metadata['release_price']
+        rows = prices('GET', 'prices') or []
+        row = next((p for p in rows if p.get('Model', p.get('model')) == value['model']), None)
+        if row is None:  # Preparation never created the row.
+            return
+        if row.get('Provider', row.get('provider')) == UNCLAIMED_PRICE:
+            return  # A previous compensation already released this claim.
+        if (row.get('Provider', row.get('provider')) != metadata['claim_price']['provider']
+                or row.get('Managed', row.get('managed')) is not True):
+            raise ValueError('candidate price ownership changed; operator recovery required')
+    if value:
+        prices('PUT', 'prices', value)
 
 
 def recover_transaction(manifest, helpers, prices):
     journal = json.loads(manifest.read_text())
     if journal['status'] != 'pending' and not (manifest.parent / 'recovery-required').exists():
+        if journal['status'] == 'rolled_back' and journal.get('metadata', {}).get('candidate_secret'):
+            if not cleanup_candidate(manifest, journal, helpers):
+                raise ValueError('candidate cleanup pending; check runtime/references and retry recovery')
+            return
         raise ValueError('only pending transactions require recovery')
     paths = []
     for record in journal['files']:
@@ -391,14 +493,15 @@ def recover_transaction(manifest, helpers, prices):
             atomic_write(path, (manifest.parent / record['backup']).read_bytes(), info)
         else:
             path.unlink(missing_ok=True)
+            sync_directory(path.parent)
     surviving = [path for path in paths if path.exists()]
     if surviving:
         helpers.relabel(surviving)
-    if journal.get('metadata', {}).get('restore_price'):
-        prices('PUT', 'prices', journal['metadata']['restore_price'])
+    restore_price(prices, journal.get('metadata', {}))
     helpers.activate_gateway()
     finish_transaction(manifest, journal, 'rolled_back')
-    cleanup_candidate(manifest, journal, helpers)
+    if not cleanup_candidate(manifest, journal, helpers):
+        raise ValueError('gateway restored; candidate cleanup pending; retry recovery')
 
 
 def load_helpers():
@@ -463,11 +566,15 @@ class Registry:
             path.unlink(missing_ok=True)
 
     def set_price(self, item):
-        self.prices('PUT', 'prices', {'model': item['model'], 'provider': provider(item),
+        self.prices('PUT', 'prices', self.price_definition(item))
+
+    @staticmethod
+    def price_definition(item):
+        return {'model': item['model'], 'provider': provider(item),
             'input_cost_per_mtok': item['input_usd_per_million'],
             'output_cost_per_mtok': item['output_usd_per_million'],
             'cache_write_cost_per_mtok': item['input_usd_per_million'],
-            'cache_read_cost_per_mtok': item['input_usd_per_million']})
+            'cache_read_cost_per_mtok': item['input_usd_per_million']}
 
     def change(self, ident, selected, key):
         with self.lock, open(GATEWAY_LOCK, 'a') as lock:
@@ -475,6 +582,7 @@ class Registry:
             if pending_transactions(self.directory / 'transactions'):
                 raise ValueError('pending transaction requires recovery')
             old_price = None
+            existing = []
             state_path = self.directory / 'models.json'
             state = json.loads(state_path.read_text()) if state_path.exists() else []
             matches = [m for m in state if m['id'] == ident]
@@ -494,9 +602,9 @@ class Registry:
                 existing = [p for p in prices if p.get('Model', p.get('model')) == selected['model']]
                 if existing:
                     price = existing[0]
-                    if price.get('Provider', price.get('provider')) != provider(selected) or price.get('Managed', price.get('managed')) is not True:
+                    if price.get('Provider', price.get('provider')) not in (provider(selected), UNCLAIMED_PRICE) or price.get('Managed', price.get('managed')) is not True:
                         raise ValueError('upstream model already has an unmanaged price')
-                    old_price = {'model': selected['model'], 'provider': provider(selected),
+                    old_price = {'model': selected['model'], 'provider': price.get('Provider', price.get('provider')),
                                  'input_cost_per_mtok': price['InputCost'], 'output_cost_per_mtok': price['OutputCost'],
                                  'cache_write_cost_per_mtok': price['CacheWriteCost'], 'cache_read_cost_per_mtok': price['CacheReadCost']}
             gateway_path = self.deploy / 'gateway/gateway.json'
@@ -533,14 +641,16 @@ class Registry:
                     # Only after preflight and durable candidate metadata, stdin only.
                     self.helpers.service('podman', 'secret', 'create', secret, '-', input=key, text=True, check=True)
                     self.set_price(selected)
-            def restore_price():
-                if old_price:
-                    self.prices('PUT', 'prices', old_price)
+            metadata = {'restore_price': old_price, 'price_was_absent': bool(selected and not existing),
+                        'candidate_secret': secret if selected else None,
+                        'candidate_units': [str(path) for path in units]}
+            if selected and not existing:
+                metadata['claim_price'] = self.price_definition(selected)
+                metadata['release_price'] = dict(self.price_definition(selected), provider=UNCLAIMED_PRICE)
             commit_files(changes, self.helpers.activate_gateway, self.helpers.relabel, self.account.pw_gid,
                          recovery=self.directory / 'transactions',
-                         prepare=prepare, rollback_prepare=restore_price,
-                         metadata={'restore_price': old_price, 'candidate_secret': secret if selected else None,
-                                   'candidate_units': [str(path) for path in units]},
+                         prepare=prepare, rollback_prepare=lambda: restore_price(self.prices, metadata),
+                         metadata=metadata,
                          after_rollback=lambda manifest, journal: cleanup_candidate(manifest, journal, self.helpers))
 
 
@@ -564,6 +674,41 @@ def ensure_tls(directory):
                 atomic_write(path, data, SimpleNamespace(st_mode=0o600, st_uid=0, st_gid=0))
     # Also validate retained files rather than silently replacing an unsafe pair.
     return server_tls_context(directory)
+
+
+def activate_registry():
+    subprocess.run(['systemctl', 'restart', 'model-registry.service'], check=True)
+    wait_ready(read_private(DEPLOY / 'registry/operator-token'))
+
+
+def renew_tls(certificate, key):
+    """Replace a validated pair with durable backups and explicit crash recovery."""
+    directory = DEPLOY / 'registry'
+    with open(GATEWAY_LOCK, 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        # Read once before validation so an input replacement cannot change
+        # which bytes are installed after validation.
+        cert_data, key_data = read_private(certificate), read_private(key)
+        with tempfile.TemporaryDirectory(prefix='.renew-', dir=str(directory)) as temporary:
+            staged = Path(temporary)
+            for name, value in (('tls.pem', cert_data), ('tls-key.pem', key_data)):
+                atomic_write(staged / name, (value + '\n').encode(),
+                             SimpleNamespace(st_mode=0o600, st_uid=0, st_gid=0))
+            server_tls_context(staged)
+            result = subprocess.run(['openssl', 'x509', '-in', str(staged / 'tls.pem'),
+                                     '-enddate', '-noout'], check=True, capture_output=True, text=True)
+            expiry = result.stdout.strip()
+            if (not expiry.startswith('notAfter=')
+                    or ssl.cert_time_to_seconds(expiry[len('notAfter='):]) < time.time() + 604800):
+                raise ValueError('replacement certificate requires at least seven days of validity')
+            # Validate the same trust/hostname/purpose contract used by clients.
+            subprocess.run(['openssl', 'verify', '-CAfile', str(staged / 'tls.pem'),
+                            '-purpose', 'sslserver', '-verify_hostname', 'localhost',
+                            '-verify_ip', '127.0.0.1', str(staged / 'tls.pem')],
+                           check=True, capture_output=True)
+            changes = {directory / name: (staged / name).read_bytes()
+                       for name in ('tls.pem', 'tls-key.pem')}
+            commit_files(changes, activate_registry, recovery=directory / 'tls-transactions')
 
 
 def server_tls_context(directory):
@@ -683,7 +828,10 @@ def make_server(address, registry, token, tls_context=None):
                                 raise ValueError('duplicate JSON field')
                             obj[k] = v
                         return obj
-                    value = json.loads(self.rfile.read(length), object_pairs_hook=unique)
+                    body = self.rfile.read(length)
+                    if len(body) != length:
+                        raise ValueError('incomplete request body')
+                    value = json.loads(body, object_pairs_hook=unique)
                     self.finish_read()
                     return self.respond(200, {'status': 'registered', 'model': registry.register(value)})
             prefix = '/api/v1/models/'
@@ -775,6 +923,48 @@ def wait_ready(token, timeout=30):
     raise ValueError('registry API did not become ready; inspect model-registry.service before retrying')
 
 
+def stage_runtime():
+    """Install a fresh root-owned runtime; never execute the checkout as root."""
+    for parent in (INSTALL_ROOT, *INSTALL_ROOT.parents):
+        if parent.exists() or parent.is_symlink():
+            info = parent.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                raise ValueError('registry installation parents must be root-controlled directories')
+    INSTALL_ROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
+    sync_directory(INSTALL_ROOT.parent)
+    release = Path(tempfile.mkdtemp(prefix='release-', dir=str(INSTALL_ROOT)))
+    try:
+        files = ['scripts/pricetag/' + name for name in (
+            'model_registry.py', 'providers', 'metering_admin.py', 'gateway.py',
+            'maas_transport.py', 'tls_bundle.py', 'registry-web/index.html',
+            'registry-web/registry.js', 'registry-web/registry.css')]
+        files += ['scripts/common/unified_config.py', 'scripts/common/provider_config.py',
+                  'configs/pricetag/provider-models.json', 'configs/all-in-one/shared-gateway.yaml']
+        for relative in files:
+            source, target = ROOT / relative, release / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # Copy bytes into fresh files, not links to checkout-owned files.
+            shutil.copyfile(source, target)
+        for path in release.rglob('*'):
+            if path.is_symlink():
+                raise ValueError('runtime must contain only regular files and directories')
+            os.chown(path, 0, 0)
+            path.chmod(0o755 if path.is_dir() else 0o644)
+            if path.is_file():
+                with path.open('rb') as stream:
+                    os.fsync(stream.fileno())
+        for path in sorted((p for p in release.rglob('*') if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+            sync_directory(path)
+        os.chown(release, 0, 0)
+        release.chmod(0o755)  # Publish access only after all contents are protected.
+        sync_directory(release)
+        sync_directory(INSTALL_ROOT)
+        return release / 'scripts/pricetag/model_registry.py'
+    except BaseException:
+        shutil.rmtree(release)
+        raise
+
+
 def install(config_path):
     config = validate_config(json.loads(read_private(config_path)))
     for value in config['credentials'].values():
@@ -794,11 +984,12 @@ def install(config_path):
             stream.write(secrets.token_urlsafe(48) + '\n')
     token = read_private(token_path)
     ensure_tls(directory)
+    runtime = stage_runtime()
     unit = SYSTEMD_UNITS / 'model-registry.service'
-    unit.write_text('[Unit]\nDescription=Local operator model registry\nAfter=network.target\n\n[Service]\n'
-                    'Type=simple\nUser=root\nUMask=0077\nExecStart=/usr/bin/python3 ' + str(Path(__file__).resolve()) +
-                    ' serve\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\n')
-    unit.chmod(0o644)
+    data = ('[Unit]\nDescription=Local operator model registry\nAfter=network.target\n\n[Service]\n'
+            'Type=simple\nUser=root\nUMask=0077\nExecStart=/usr/bin/python3 -I ' + str(runtime) +
+            ' serve\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\n')
+    atomic_write(unit, data.encode(), SimpleNamespace(st_mode=0o644, st_uid=0, st_gid=0))
     subprocess.run(['systemctl', 'daemon-reload'], check=True)
     subprocess.run(['systemctl', 'enable', 'model-registry.service'], check=True)
     subprocess.run(['systemctl', 'restart', 'model-registry.service'], check=True)
@@ -809,25 +1000,40 @@ def install(config_path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('install', 'serve', 'recover'))
+    parser.add_argument('action', choices=('install', 'serve', 'recover', 'renew-tls', 'recover-tls'))
     parser.add_argument('--config', type=Path, help='install: root-private JSON {allowed_backends:[RFC1918/32],credentials:{alias:absolute-keyfile}}')
     parser.add_argument('--transaction', type=Path, help='recover: pending root-private transactions/change-*/manifest.json; restores files/prior price and restarts gateway')
+    parser.add_argument('--certificate', type=Path, help='renew-tls: root-private replacement public certificate')
+    parser.add_argument('--key', type=Path, help='renew-tls: root-private replacement private key')
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.error('run as root on the standalone gateway host')
     os.umask(0o077)
-    if args.action == 'recover':
+    # -I excludes checkout/cwd and PYTHONPATH; import helpers only alongside
+    # this installed, root-controlled entry point.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    if args.action == 'renew-tls':
+        if not args.certificate or not args.key or args.config or args.transaction:
+            parser.error('renew-tls requires --certificate and --key only')
+        renew_tls(args.certificate, args.key)
+        print('Registry TLS identity renewed; verify updated browser and CLI trust.')
+        return
+    if args.certificate or args.key:
+        parser.error('--certificate and --key apply only to renew-tls')
+    if args.action in ('recover', 'recover-tls'):
         if not args.transaction or args.config:
             parser.error('recover requires --transaction MANIFEST and no --config')
-        base = DEPLOY / 'registry/transactions'
+        base = DEPLOY / 'registry' / ('tls-transactions' if args.action == 'recover-tls' else 'transactions')
         if args.transaction.name != 'manifest.json' or args.transaction.parent.parent != base:
             parser.error('transaction must be an installed registry manifest')
         read_private(args.transaction)
         from metering_admin import request
         with open(GATEWAY_LOCK, 'a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            recover_transaction(args.transaction, load_helpers(), request)
-        print('Previous gateway restored; restart model-registry.service to resume.')
+            helpers = (SimpleNamespace(relabel=lambda paths: None, activate_gateway=activate_registry)
+                       if args.action == 'recover-tls' else load_helpers())
+            recover_transaction(args.transaction, helpers, request)
+        print('Recovery completed; inspect candidate cleanup state and restart model-registry.service to resume.')
         return
     if args.transaction:
         parser.error('--transaction applies only to recover')

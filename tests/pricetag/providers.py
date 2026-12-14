@@ -278,7 +278,11 @@ class SetupTest(unittest.TestCase):
                 with self.subTest(provider=provider_name, secure=secure):
                     self.assert_refresh_boundary(provider_name, secure, managed=True, native_openai=False)
 
-    def assert_refresh_boundary(self, provider_name, secure=False, managed=False, native_openai=True):
+    def test_refresh_after_first_private_model_on_anthropic_only_gateway(self):
+        for secure in (False, True):
+            self.assert_refresh_boundary('external', secure, managed=True, native_openai=False, initial_anthropic=True)
+
+    def assert_refresh_boundary(self, provider_name, secure=False, managed=False, native_openai=True, initial_anthropic=False):
         import yaml
         from provider_config import render
         old = [
@@ -290,8 +294,11 @@ class SetupTest(unittest.TestCase):
                'apis':['anthropic'],'context':262144,'output':65536}
         if not native_openai:
             old = old[1:]
+        if initial_anthropic:
+            old[0]['apis'] = ['anthropic']
         original = render(yaml.safe_load((ROOT/'configs/all-in-one/shared-gateway.yaml').read_text()),
-            vllm=False, openai=native_openai, anthropic=False, custom={provider_name:{'openai_url':'https://old.example'}})
+            vllm=False, openai=native_openai, anthropic=False,
+            custom={provider_name:{('anthropic_url' if initial_anthropic else 'openai_url'):'https://old.example'}})
         from maas_transport import CA_DIR, TLS_DIR, VALIDATE_PATH, origin, server_tls
         validate_url = origin(secure) + VALIDATE_PATH
         deployed = gateway(original, old, origins=['https://gateway.example:8443'],
@@ -371,6 +378,18 @@ class SetupTest(unittest.TestCase):
             if native_openai:
                 self.assertIn('api.openai.com',serialized)
             if managed:
+                # Overlay removal must not hide edits to its owned clusters.
+                for kind, field in (('load_balancer', 'endpoints'), ('credential_injection', 'env_var')):
+                    broken = copy.deepcopy(deployed)
+                    chain = next(c for c in broken['filter_chains'] if c['name'] == 'openai')
+                    clusters = next(f for f in chain['filters'] if f['filter'] == kind)['clusters']
+                    cluster = next(c for c in clusters if c['name'].startswith('registry-'))
+                    cluster[field] = ['10.20.30.41:8000'] if field == 'endpoints' else 'OTHER_API_KEY'
+                    (deploy/'gateway/gateway.json').write_text(json.dumps(broken))
+                    with patch.object(setup, 'STATE', state), patch.object(setup, 'DEPLOY', deploy), \
+                            self.assertRaisesRegex(ValueError, 'registry cluster changed'):
+                        setup.refresh_model_files(settings, name=provider_name)
+                (deploy/'gateway/gateway.json').write_text(json.dumps(deployed))
                 for item in registry_models:
                     self.assertIn(item['id'], serialized)
                     self.assertIn(item['endpoint'].removeprefix('http://'), serialized)

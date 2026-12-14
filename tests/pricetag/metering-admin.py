@@ -4,8 +4,89 @@ from pathlib import Path
 import sys
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
+import json
+import subprocess
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'scripts/pricetag'))
 import metering_admin
+
+
+class ManagementTransportTest(unittest.TestCase):
+    def test_curl_stdin_configuration_preserves_json_and_refuses_redirect(self):
+        seen = []
+        class Backend(BaseHTTPRequestHandler):
+            redirect = False
+            def log_message(self, *args): pass
+            def do_PUT(self):
+                seen.append((self.path, self.headers.get('Authorization'),
+                             json.loads(self.rfile.read(int(self.headers['Content-Length'])))))
+                self.send_response(302 if self.redirect else 200)
+                if self.redirect: self.send_header('Location', '/redirect-target')
+                self.end_headers()
+                if not self.redirect: self.wfile.write(b'{"updated":true}')
+        server = HTTPServer(('127.0.0.1', 0), Backend)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        run = subprocess.run
+        def container_exec(args, **kwargs):
+            # Exercise the real curl parser/HTTP behavior; only replace the
+            # protected Podman exec channel with a local fixture destination.
+            kwargs['input'] = kwargs['input'].replace('127.0.0.1:8080', '127.0.0.1:' + str(server.server_port))
+            return run(args[args.index('/usr/bin/curl'):], **kwargs)
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'management-secret').write_text('x' * 48)
+                with patch.object(metering_admin, 'DEPLOY', root), \
+                     patch.object(metering_admin.os, 'geteuid', return_value=0), \
+                     patch.object(metering_admin.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=995)), \
+                     patch.object(metering_admin.subprocess, 'run', side_effect=container_exec):
+                    payload = {'model': 'quoted"\\model\nline', 'provider': 'registry-test'}
+                    self.assertEqual(metering_admin.request('PUT', 'prices', payload), {'updated': True})
+                    Backend.redirect = True
+                    with self.assertRaises(ValueError): metering_admin.request('PUT', 'prices', payload)
+            self.assertEqual(seen, [('/api/v1/management/prices', 'Bearer ' + 'x' * 48, payload)] * 2)
+        finally:
+            server.shutdown(); server.server_close()
+
+    def test_bearer_uses_authenticated_container_exec_stdin_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            secret = 'synthetic-management-secret-' + 'x' * 32
+            (root / 'management-secret').write_text(secret)
+            with patch.object(metering_admin, 'DEPLOY', root), \
+                 patch.object(metering_admin.os, 'geteuid', return_value=0), \
+                 patch.object(metering_admin.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=995)), \
+                 patch.object(metering_admin.subprocess, 'run', return_value=SimpleNamespace(stdout='{"updated":true}')) as run:
+                payload = {'model': 'quotes"and\\slashes', 'provider': 'registry-test'}
+                self.assertEqual(metering_admin.request('PUT', 'prices', payload), {'updated': True})
+            args, kwargs = run.call_args
+            self.assertNotIn(secret, ' '.join(args[0]))
+            self.assertIn('pricetag-metering', args[0])
+            self.assertIn('/usr/bin/podman', args[0])
+            self.assertIn('/usr/bin/curl', args[0])
+            self.assertNotIn('--location', args[0])
+            self.assertIn('http://127.0.0.1:8080/api/v1/management/prices', kwargs['input'])
+            self.assertNotIn('18087', kwargs['input'])
+            self.assertIn(secret, kwargs['input'])
+            encoded = next(line.partition(' = ')[2] for line in kwargs['input'].splitlines() if line.startswith('data = '))
+            self.assertEqual(json.loads(json.loads(encoded)), payload)
+            self.assertEqual(kwargs['timeout'], 35)
+
+    def test_runtime_failure_has_no_host_http_fallback_or_credential_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            secret = 'synthetic-management-secret-' + 'x' * 32
+            (root / 'management-secret').write_text(secret)
+            with patch.object(metering_admin, 'DEPLOY', root), \
+                 patch.object(metering_admin.os, 'geteuid', return_value=0), \
+                 patch.object(metering_admin.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=995)), \
+                 patch.object(metering_admin.subprocess, 'run', side_effect=subprocess.CalledProcessError(125, 'podman', stderr=secret)) as run:
+                with self.assertRaisesRegex(ValueError, '^authenticated PriceTag management request failed for prices$'):
+                    metering_admin.request('GET', 'prices')
+                self.assertEqual(run.call_count, 1)
 
 class ProvisioningTest(unittest.TestCase):
     @patch('metering_admin.request')
