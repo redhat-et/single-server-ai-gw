@@ -24,6 +24,7 @@ and the small set of deployment components needed to operate them.
 - [Testing guide](testing/README.md)
 - [AWS deployment runbook](testing/aws-pricetag.md)
 - [PriceTag pilot limits and qualification](testing/pricetag.md)
+- [Standalone model registry security audit](development/model-registry-security-audit.md)
 - [PriceTag performance procedure](testing/pricetag-perf.md)
 
 ## Preview locally
