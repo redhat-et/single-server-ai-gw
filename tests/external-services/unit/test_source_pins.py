@@ -18,7 +18,7 @@ def literal_assignment(path, name):
 class SourcePins(unittest.TestCase):
     def test_local_runtime_builds_the_reviewed_oidc_fixture_candidates(self):
         workflow = (ROOT/'.github/workflows/local-stack.yml').read_text()
-        revision=literal_assignment(ROOT/'tests/external-services/services.py','OIDC_METERING_COMMIT')
+        revision=literal_assignment(ROOT/'scripts/pricetag/install.py','OIDC_METERING_COMMIT')
         pins=re.findall(r'https://github.com/Ladas/pricetag-metering\.git ([0-9a-f]{40})',workflow)
         self.assertEqual(pins,[revision])
         guide=(ROOT/'docs/testing/external-services/local-podman.md').read_text()

@@ -132,6 +132,11 @@ class PreparationTest(unittest.TestCase):
                 family = prepare.praxis_family('sha256:' + 'a' * 64)
                 self.assertEqual(prepare.praxis_metrics_address(family), expected)
                 self.assertEqual(prepare.praxis_body_authoritative(family), fork)
+            body = prepare.gateway_quadlet_body('sha256:' + 'a' * 64, [], '', False,
+                                                metrics_address=expected)
+            health = next(line for line in body.splitlines() if line.startswith('HealthCmd='))
+            self.assertEqual(health, 'HealthCmd=wget -qO- http://' +
+                             (expected or '127.0.0.1:9901') + '/healthy')
             self.assertEqual(inspect.call_args.args[0][:3], ['podman', 'image', 'inspect'])
         # Unknown or missing source labels fail closed instead of silently
         # selecting the legacy configuration, which would drop the

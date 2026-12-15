@@ -5,7 +5,8 @@ Generate an offline report on your workstation from a local or copied RHEL bench
 ## Retrieve a completed RHEL run
 
 First check the benchmark unit and `cleanup.json` on the gateway. Do not copy its
-whole result directory: it also contains test keys and saved configuration.
+whole result directory: it also contains saved configuration and diagnostics
+outside the report export's allowlist.
 
 From the workstation installation shell, restore `RHEL_HOST` and `SSH_OPTS` for
 the **gateway**. Replace `DEPLOYMENT_ID` with the installed checkout's ID and

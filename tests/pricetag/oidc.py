@@ -31,8 +31,22 @@ class OIDC(unittest.TestCase):
             for key in ('OIDC_DEVELOPMENT_MODE','OIDC_TEST_LOGIN','OIDC_CLAIMS_DEBUG'):
                 self.assertEqual(env[key],'false')
             self.assertEqual(env['OIDC_SCOPES'], 'openid profile email')
+            self.assertEqual(env['KEY_LOGIN_ENABLED'], 'false')
             self.assertIsNone(ca)
             self.assertIsNone(mapping)
+    def test_key_login_requires_explicit_boolean_opt_in(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'oidc.json'
+            for value in (True,False):
+                self.config(path,key_login_enabled=value)
+                env,_,_=oidc_config.load(path,'https://gateway.example:8443')
+                self.assertEqual(env['KEY_LOGIN_ENABLED'],str(value).lower())
+                self.assertEqual(env['OIDC_ENABLED'],'true')
+                self.assertEqual(env['OIDC_TEST_LOGIN'],'false')
+            for value in ('true','false',1,0,None,[],{}):
+                self.config(path,key_login_enabled=value)
+                with self.assertRaisesRegex(ValueError,'boolean'):
+                    oidc_config.load(path,'https://gateway.example:8443')
     def test_private_issuer_mapping_preserves_identity_and_tls(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/'oidc.json';self.config(path,issuer_private_ip='10.0.0.11')

@@ -82,6 +82,18 @@ class Firewall(unittest.TestCase):
                     policy+'    rule family="ipv6" port port="8443" protocol="tcp" accept\n'):
             with self.assertRaises(ValueError):firewall.validate_policy(bad)
 
+    def test_rhel_dhcpv6_destination_format_keeps_exact_network(self):
+        base='dhcpv6-client\n  ports: 546/udp\n  destination: '
+        for destination in ('ipv6:fe80::/64', 'ipv6: fe80::/64'):
+            with self.subTest(destination=destination):
+                firewall.validate_service('dhcpv6-client', base+destination)
+        for destination in ('ipv6:::/0', 'ipv6:fe80::/10', 'ipv4:0.0.0.0/0',
+                            'ipv6:fe80::/64 ipv4:0.0.0.0/0', 'ipv6:fe80::/64 unexpected'):
+            with self.subTest(destination=destination), self.assertRaises(ValueError):
+                firewall.validate_service('dhcpv6-client', base+destination)
+        with self.assertRaises(ValueError):
+            firewall.validate_service('ssh', 'ssh\n  ports: 22/tcp\n  destination: ipv6:fe80::/64')
+
     def test_named_service_cannot_hide_an_extra_port(self):
         firewall.validate_service('ssh', 'ssh\n  ports: 22/tcp\n  protocols:')
         with self.assertRaises(ValueError):

@@ -57,7 +57,10 @@ create_secret lab-gateway-telemetry-ca "$ca"
 create_secret lab-gateway-telemetry-cert "$cert"
 create_secret lab-gateway-telemetry-key "$key"
 # Validate before changing the running gateway; this has no network access.
+# file_storage requires its directory during validation. Runtime uses the
+# persistent positions volume; validation needs only bounded ephemeral scratch.
 as_service podman run --rm --network none --read-only --cap-drop all --security-opt no-new-privileges \
+  --tmpfs /positions:rw,noexec,nosuid,nodev,size=1m,mode=0755 \
   --secret lab-gateway-telemetry-config,target=/lab/collector.yaml \
   --secret lab-gateway-telemetry-ca,target=/lab/server-ca.pem \
   --secret lab-gateway-telemetry-cert,target=/lab/client.pem \

@@ -7,6 +7,7 @@ import sys
 import time
 import tempfile
 import json
+from decimal import Decimal, ROUND_HALF_UP
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import unittest
@@ -122,6 +123,36 @@ class ManagedProcess(unittest.TestCase):
         self.assertEqual(m.managed_command([sys.executable,'-c','raise SystemExit(7)'],timeout=2),7)
 
 class RhelCleanup(unittest.TestCase):
+    def test_prepared_free_and_small_costs_round_trip_through_ledger_verifier(self):
+        # Exercise the report producer and its actual consumer together: Decimal
+        # renders a quantized zero as 0E-8, which is not the fixed-point contract.
+        for rate in ('0', '0.00001'):
+            with self.subTest(rate=rate), tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);deploy=root/'deploy';(deploy/'gateway').mkdir(parents=True)
+                (deploy/'models.json').write_text(json.dumps([
+                    {'id':'openai/mock','model':'mock','apis':['openai']}]))
+                (deploy/'gateway/gateway.json').write_text('{}')
+                c=m.RhelController();c.output=root/'report'
+                c.bench.require_mock=Mock();c.patch_directory=Mock()
+                c.admin=SimpleNamespace(request=Mock(return_value={'user_id':'test-user','key':'test-key'}))
+                def local_path(value):
+                    return root/'providers' if value=='/root/pricetag-provider-inputs' else Path(value)
+                try:
+                    with patch.object(m,'DEPLOY',deploy),patch.object(m,'Path',side_effect=local_path), \
+                            patch.object(m.pwd,'getpwnam',return_value=SimpleNamespace(pw_uid=1000)), \
+                            patch.object(c.perf,'ledger_query',return_value=rate+'|'+rate):
+                        c.prepare(1)
+                    subject=c.callers[0][0];incoming,outgoing=c.summary['expected_tokens_per_request'][subject]
+                    c.summary['completed_mock_requests'][subject]=1;c.save()
+                    amount=((Decimal(rate)*incoming+Decimal(rate)*outgoing)/1000000).quantize(
+                        Decimal('0.00000001'),rounding=ROUND_HALF_UP)
+                    row=f'{subject}|1|{incoming}|{outgoing}|{incoming+outgoing}|1|{amount:f}'
+                    args=SimpleNamespace(report=c.output/'summary.json',database_name='metering')
+                    with patch.object(c.perf,'ledger_query',return_value=row):
+                        self.assertEqual(c.perf.verify(args),0)
+                finally:
+                    if c.lock is not None:m.os.close(c.lock)
+
     def test_partial_user_is_retired_even_if_config_restore_fails(self):
         with tempfile.TemporaryDirectory() as directory:
             c=m.RhelController.__new__(m.RhelController)

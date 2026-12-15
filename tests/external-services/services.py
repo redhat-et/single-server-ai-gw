@@ -30,13 +30,16 @@ certificates=module('services_certificates',HERE/'certificates.py')
 installer=module('services_installer',HERE.parents[1]/'scripts/pricetag/install.py')
 state=transfer.population.state
 ROLES=('keycloak','observability','gateway')
-# Source revision qualified for OIDC and private management APIs; independent of
-# the default published gateway image. Keep aligned with external-auth.md.
-OIDC_METERING_COMMIT='2281e1a84bfc3b998e7db36bc01bae88130bfcdd'
-# The monitoring deployment requires OTLP; the installer default tenant image
-# does not currently include it. Pin the qualified telemetry image explicitly.
-TELEMETRY_PRAXIS_IMAGE='quay.io/opendatahub/praxis-experimental@sha256:502f120fed7b8e516ce1d78396045c8f72673672351432b9dc2e61baf5c13ac8'
-TELEMETRY_PRAXIS_REVISION='5667c4acecd0981ae5114cbbf2ee3dcccec9c248'
+# The RHEL coordinator consumes the same upstream-published application images
+# as the primary installer. The historical local fixture is qualified separately.
+CAPABILITIES={'gateway_otlp_traces':False}
+LIMITATIONS=[
+    'The pinned upstream Praxis image does not compile the OTLP exporter. '
+    'Gateway inference traces are unavailable; metrics and logs require runtime verification.',
+    'This upstream-image three-host profile still requires RHEL SSO, role-boundary, '
+    'telemetry and benchmark acceptance. Local legacy-fixture results do not qualify it.',
+]
+
 
 
 def validate(config):
@@ -115,8 +118,7 @@ def plan(config):
               '--external-database-ca-file','/root/pricetag-external-db/ca.crt'] if config['external_database'] else []
     command('gateway-install','gateway','python3','scripts/pricetag/install.py','--non-interactive','--yes',
             '--mode','mock','--mock-profiles','--hostname',public['gateway'],'--no-sample-users','--monthly-usd','5',
-            '--image-mode','source','--maas-revision',installer.MAAS_COMMIT,'--metering-revision',OIDC_METERING_COMMIT,
-            '--praxis-image',TELEMETRY_PRAXIS_IMAGE,'--praxis-revision',TELEMETRY_PRAXIS_REVISION,
+            '--image-mode','published','--maas-tls-self-signed',
             '--tls-bundle','/root/enmaas-tls','--oidc-config','/root/enmaas-inputs/oidc.json',*database)
     command('telemetry-prepare','gateway','python3','tests/external-services/telemetry-agent.py',
             '--observability-private-ip',private['observability'],'--output','/root/enmaas-telemetry-inputs')
@@ -157,6 +159,7 @@ def access_summary(config):
         return shlex.join([*options,config['hosts'][role]['ssh'],command])
     return {
         'deployment':config['deployment'],'status':'Configured addresses; live readiness has not been checked',
+        'capabilities':dict(CAPABILITIES),'limitations':list(LIMITATIONS),
         'urls':{'pricetag':'https://'+public['gateway']+':8443/login',
                 'observability':'https://'+public['observability']+':8443/',
                 'issuer':'https://'+config['issuer_name']+':8443/realms/enmaas-lab'},
@@ -164,6 +167,7 @@ def access_summary(config):
         'credential_notes':[
             'Password/key export commands explicitly print one secret when run. Use a protected pipe or private destination; never a recorded terminal.',
             'Keycloak passwords are browser credentials. MaaS keys are inference/API credentials.',
+            'This test lab explicitly enables browser key login alongside SSO for bootstrap and benchmark clients; it does not enforce browser MFA.',
             'This summary contains no credential values and does not prove the services are installed.'],
         'browser_password_commands':{
             name:instruction('keycloak','python3','tests/external-services/keycloak-password.py','--user',name,'--stdout')
@@ -304,6 +308,7 @@ def apply(config,root,*,confirm):
     if confirm!='install '+config['deployment']:raise ValueError('Exact deployment confirmation required')
     verify_source(config)
     verify_issuer_resolution(config)
+    for limitation in LIMITATIONS:print('Qualification: '+limitation,flush=True)
     binding={'sha256':hashlib.sha256(json.dumps({'config':config,'steps':steps},sort_keys=True).encode()).hexdigest()}
     if not root.exists() and not root.is_symlink():
         root.mkdir(mode=0o700)
@@ -357,7 +362,8 @@ def main():
     elif args.confirm:
         if args.state is None:raise ValueError('Apply requires a private --state directory')
         result=apply(config,args.state,confirm=args.confirm)
-    else:result={'deployment':validate(config)['deployment'],'steps':plan(config),'changed':False}
+    else:result={'deployment':validate(config)['deployment'],'steps':plan(config),'changed':False,
+                 'capabilities':dict(CAPABILITIES),'limitations':list(LIMITATIONS)}
     print(json.dumps(result,indent=2))
 
 

@@ -42,9 +42,9 @@ TLS_CAPABLE_METERING_REVISIONS = (METERING_COMMIT, SOURCE_METERING_COMMIT)
 # unexpected tree cannot be built as the reviewed source.
 PUBLISHED_METERING_TREE = 'cf51c632f45b4b9db8b68b13e797a8c4f78fa6ca'
 SOURCE_METERING_TREE = 'cf51c632f45b4b9db8b68b13e797a8c4f78fa6ca'
-# The external-services OIDC deployment builds this separately reviewed
-# candidate (Ladas fork; see external-auth.md and the planner in
-# tests/external-services/services.py) instead of the default published line.
+# Historical local OIDC runtime fixture, retained for its source-tree check.
+# The RHEL three-host coordinator uses the primary published image defaults;
+# this fixture pin is not its image-selection contract.
 OIDC_METERING_COMMIT = '2281e1a84bfc3b998e7db36bc01bae88130bfcdd'
 OIDC_METERING_TREE = '5831b32bfe0836712275599e95397160a5dec6a3'
 

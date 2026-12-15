@@ -47,6 +47,12 @@ class Personas(unittest.TestCase):
         self.assertEqual(len(self.writes),8)
         bob=next(row for row in self.users if row['user_id']==self.identities['bob'])
         self.assertEqual(bob['manager_user_id'],self.identities['alice'])
+        self.assertEqual(bob['role'],'user')
+        alice=next(row for row in self.users if row['user_id']==self.identities['alice'])
+        self.assertEqual(alice['role'],'user')
+        self.assertIsNone(alice['manager_user_id'])
+        admin=next(row for row in self.users if row['user_id']==self.identities['admin'])
+        self.assertEqual(admin['role'],'super_admin')
         self.assertEqual(self.run_setup(),result);self.assertEqual(len(self.writes),8)
 
     def test_invalid_or_duplicate_uuid_refused_without_state(self):
@@ -78,9 +84,11 @@ class Personas(unittest.TestCase):
         self.assertEqual(len(self.writes),count)
 
     def test_role_drift_is_not_silently_repaired(self):
-        self.run_setup();self.users[1]['role']='super_admin'
-        with self.assertRaisesRegex(ValueError,'access changed'):self.run_setup()
-        self.assertEqual(len(self.writes),8)
+        self.run_setup()
+        for role in ('admin','super_admin'):
+            self.users[1]['role']=role
+            with self.assertRaisesRegex(ValueError,'access changed'):self.run_setup()
+            self.assertEqual(len(self.writes),8)
 
     def test_issuer_binding_cannot_change(self):
         self.run_setup();self.identities['bob']=str(uuid.uuid4())

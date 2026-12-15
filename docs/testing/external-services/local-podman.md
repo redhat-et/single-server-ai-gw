@@ -1,5 +1,10 @@
 # Local stack qualification
 
+> **Historical fixture:** this procedure still pins the earlier fork/experimental
+> images. It does not qualify the current upstream-image three-host RHEL install.
+> For that deployment use the [three-host coordinator](three-host-install.md) and
+> its [qualification limits](upstream-profile.md). Fixture convergence is pending.
+
 Run the gateway, PriceTag Metering, MaaS, Keycloak and observability services in
 an isolated Podman pod. All published ports bind to loopback. Test users,
 credentials and LLM responses are synthetic; no cloud account is needed.

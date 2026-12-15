@@ -59,8 +59,11 @@ def load(path,public_origin):
     if len(content)>65536: raise ValueError('OIDC input is too large')
     try: config=json.loads(content)
     except (ValueError,UnicodeError): raise ValueError('OIDC input must be valid JSON') from None
-    if not isinstance(config,dict) or set(config)-{'issuer_url','client_id','client_secret','ca_file','issuer_private_ip'}:
+    if not isinstance(config,dict) or set(config)-{'issuer_url','client_id','client_secret','ca_file','issuer_private_ip','key_login_enabled'}:
         raise ValueError('unsupported OIDC configuration fields')
+    key_login=config.get('key_login_enabled',False)
+    if not isinstance(key_login,bool):
+        raise ValueError('key_login_enabled must be a boolean')
     issuer=https_url(config.get('issuer_url'))
     mapping=private_issuer_host(issuer,config['issuer_private_ip']) if 'issuer_private_ip' in config else None
     origin=https_url(public_origin,origin=True)
@@ -75,7 +78,8 @@ def load(path,public_origin):
     env={'OIDC_ENABLED':'true','OIDC_ISSUER_URL':issuer,'OIDC_CLIENT_ID':client,'OIDC_CLIENT_SECRET':secret,
          'OIDC_REDIRECT_URL':origin+'/oauth/callback','OIDC_POST_LOGOUT_REDIRECT_URL':origin+'/login',
          'OIDC_SCOPES':'openid profile email','OIDC_DEVELOPMENT_MODE':'false',
-         'OIDC_CLAIMS_DEBUG':'false','OIDC_TEST_LOGIN':'false'}
+         'OIDC_CLAIMS_DEBUG':'false','OIDC_TEST_LOGIN':'false',
+         'KEY_LOGIN_ENABLED':str(key_login).lower()}
     ca=None
     if 'ca_file' in config:
         if not isinstance(config['ca_file'],str): raise ValueError('invalid OIDC CA path')

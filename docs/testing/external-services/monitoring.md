@@ -40,6 +40,12 @@ overhead or time to first token. Logs exclude original messages, prompts and
 credentials. Missing filtered logs/traces do not establish that no failure
 occurred: compare request counters, instrumentation coverage and sampling.
 
+On the current RHEL three-host profile, container logs provide service events
+but do not extract HTTP status from message bodies. A live rate-limit test had
+429 metrics and gateway log entries, yet no matching status-filtered events.
+Use the gateway metrics for response counts until reviewed structured status
+metadata is collected; do not restore raw messages to populate those filters.
+
 ## Collection coverage
 
 | Source | Available collection | Boundary / remaining integration |

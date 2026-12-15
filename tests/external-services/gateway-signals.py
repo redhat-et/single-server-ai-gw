@@ -38,7 +38,8 @@ def current_metrics(rows,service):
 
 
 def relay_configuration(service):
-    config=agent.configuration('10.0.0.20')
+    # This local fixture still pins the legacy experimental image.
+    config=agent.configuration('10.0.0.20',metrics_address='127.0.0.1:9901')
     # Fixture peers share a trusted namespace. Stamp every scraper for this
     # run, including Praxis (the Metering scraper does not emit its counters).
     # Use the permitted replica label; arbitrary attributes are stripped by

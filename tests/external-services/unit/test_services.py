@@ -50,10 +50,14 @@ class Services(unittest.TestCase):
         args=s.installer.parse_args(step['argv'][2:]+['--plan'])
         self.assertEqual(args.mode,'mock')
         self.assertTrue(args.mock_profiles)
-        self.assertEqual(args.metering_revision,'2281e1a84bfc3b998e7db36bc01bae88130bfcdd')
-        self.assertEqual(args.praxis_image,
-            'quay.io/opendatahub/praxis-experimental@sha256:502f120fed7b8e516ce1d78396045c8f72673672351432b9dc2e61baf5c13ac8')
-        self.assertEqual(args.praxis_revision,'5667c4acecd0981ae5114cbbf2ee3dcccec9c248')
+        self.assertEqual(args.image_mode,'published')
+        self.assertEqual(args.metering_revision,s.installer.METERING_COMMIT)
+        self.assertEqual(args.metering_image,s.installer.PUBLISHED_METERING_IMAGE)
+        self.assertEqual(args.maas_image,s.installer.PUBLISHED_MAAS_IMAGE)
+        self.assertEqual(args.praxis_image,s.installer.PRAXIS_IMAGE)
+        self.assertEqual(args.praxis_revision,s.installer.PRAXIS_REVISION)
+        self.assertTrue(args.maas_tls_self_signed)
+        self.assertNotIn('experimental',json.dumps(step))
 
     def test_access_summary_is_offline_and_scopes_all_commands(self):
         import shlex
@@ -65,6 +69,8 @@ class Services(unittest.TestCase):
         self.assertEqual(summary['urls']['observability'],'https://192.0.2.11:8443/')
         self.assertEqual(summary['urls']['issuer'],'https://'+config['issuer_name']+':8443/realms/enmaas-lab')
         self.assertIn('not been checked',summary['status'])
+        self.assertFalse(summary['capabilities']['gateway_otlp_traces'])
+        self.assertIn('upstream',summary['limitations'][0])
         self.assertEqual(set(summary['browser_password_commands']),{'admin','alice','bob'})
         commands=[*summary['browser_password_commands'].values(),*summary['population_user_1'].values(),
                   summary['bootstrap_administrator_key'],summary['provider_inventory'],summary['mock_benchmark']]

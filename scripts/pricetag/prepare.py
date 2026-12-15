@@ -217,13 +217,16 @@ def external_password_file(password):
     return 'export PGPASSWORD=' + shlex.quote(password) + '\n'
 
 
-def gateway_quadlet_body(image, provider_secrets, mount, mock_provider):
+def gateway_quadlet_body(image, provider_secrets, mount, mock_provider, *, metrics_address=None):
     mock_network = 'Network=pricetag-mock.network\n' if mock_provider else ''
     return (
         f'Image={image}\nPull=never\nNetworkAlias=pricetag-gateway\n'
         + mock_network
         + 'Secret=pricetag-m2m,type=mount,target=/run/secrets/pricetag-m2m,uid=1001,gid=1001,mode=0400\n'
         + 'PublishPort=0.0.0.0:8443:8443\n'
+        # Published images can inherit the single-listener health command.
+        # Match the listener selected for this deployment, including split admin.
+        + f'HealthCmd=wget -qO- http://{metrics_address or "127.0.0.1:9901"}/healthy\n'
         + '\n'.join(provider_secrets) + '\n'
         + mount + 'Exec=-c /etc/praxis/gateway.json\n'
     )
@@ -586,7 +589,8 @@ def main():
         dependencies += ' pricetag-provider.service'
     container('pricetag-gateway', 'Praxis HTTPS gateway with MaaS identity and USD budgets',
         'pricetag-metering.service pricetag-maas.service',
-        gateway_quadlet_body(args.praxis_image, provider_secrets, mount, args.mock_provider) + praxis_trust + app,
+        gateway_quadlet_body(args.praxis_image, provider_secrets, mount, args.mock_provider,
+                             metrics_address=praxis_metrics_address(family)) + praxis_trust + app,
         '1G', network='pricetag.network:ip=10.77.0.11')
     for path in [args.directory, *args.directory.rglob('*')]:
         os.chown(path, 0, owner.pw_gid)

@@ -7,6 +7,9 @@ services. This guide installs telemetry transport and the
 [operational dashboards and alerts](monitoring.md). Benchmark scenarios are
 separate; available panels do not imply that every source is connected.
 
+Review the [dedicated RHEL host defaults](three-host-install.md#check-dedicated-rhel-host-defaults)
+before installation; the firewall audit intentionally rejects the default Cockpit allowance.
+
 ## Network and trust
 
 | Connection | Boundary |
@@ -116,7 +119,11 @@ sudo tests/external-services/install-telemetry-agent \
 ```
 
 Use a distinct, nonsecret `--host-id` for each gateway. The relay scrapes Praxis
-and PriceTag metrics, accepts emitted OTLP traces and reads three service logs.
+on the listener in `/etc/praxis-pricetag/gateway/gateway.json`: port 9902 for
+Praxis AI, or 9901 for the legacy experimental configuration. This also follows
+digest-pinned image overrides; a missing or unsupported configuration stops
+preparation. Use `--gateway-directory` only for a non-default prepared directory.
+It also collects PriceTag metrics, accepts emitted OTLP traces and reads three service logs.
 A hardened systemd timer samples aggregate Linux host counters every 15 seconds.
 The collector's namespace root maps to the unprivileged service account; it is
 not a privileged container. Host sampling runs as `praxis-svc`, using systemd

@@ -9,6 +9,9 @@ administration binds to host loopback; the database has no published port.
 Keep SSH and TCP 8443 restricted to reviewed source addresses. The installer
 changes firewalld, never cloud security groups.
 
+Review the [dedicated RHEL host defaults](three-host-install.md#check-dedicated-rhel-host-defaults)
+before installation; the firewall audit intentionally rejects the default Cockpit allowance.
+
 ## Prepare certificates on the workstation
 
 Use a reviewed checkout and set the three VM addresses. The gateway and
@@ -95,7 +98,7 @@ Inputs for later client installation remain on the issuer:
 
 | Private file under `/root/enmaas-keycloak-inputs/` | Purpose |
 | --- | --- |
-| `gateway-oidc.json` | Gateway client settings; install on the gateway with its trusted issuer CA. |
+| `gateway-oidc.json` | Gateway client settings and explicit testing-only dual-login opt-in (`key_login_enabled: true`); install with the trusted issuer CA. |
 | `identities.json` | Immutable UUIDs to provision in PriceTag; matching email alone is insufficient. |
 | `observability-client-secret` | Separate observability client; access requires `/observability-admin`. |
 | `credentials.json` | Initial test passwords and service secrets; never print the whole file. |

@@ -64,6 +64,7 @@ nav:
       - Observability test host: docs/testing/external-services/observability-rhel.md
       - Operational monitoring: docs/testing/external-services/monitoring.md
       - Three-host test installation: docs/testing/external-services/three-host-install.md
+      - Upstream-image qualification: docs/testing/external-services/upstream-profile.md
       - Mock benchmark scenarios: docs/testing/external-services/benchmark.md
       - Database profiling: docs/testing/external-services/database-profiling.md
       - Inspect local dashboards: docs/testing/external-services/local-dashboards.md

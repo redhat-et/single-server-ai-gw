@@ -20,7 +20,8 @@ loader=importlib.machinery.SourceFileLoader('persona_api',str(HERE.parents[1]/'s
 spec=importlib.util.spec_from_loader(loader.name,loader)
 api=importlib.util.module_from_spec(spec);loader.exec_module(api)
 NAMES=('admin','alice','bob')
-ROLES={'admin':'super_admin','alice':'admin','bob':'user'}
+# Team access derives from direct reports, not the administrator role.
+ROLES={'admin':'super_admin','alice':'user','bob':'user'}
 
 
 def validate(identities):

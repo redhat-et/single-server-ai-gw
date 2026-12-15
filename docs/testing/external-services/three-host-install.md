@@ -6,6 +6,18 @@ and explicit SSH host trust. It does not provision infrastructure or qualify
 public access. The [gateway quickstart](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/README.md)
 remains the production installation entry point.
 
+**Testing authentication:** the generated OIDC input explicitly sets
+`key_login_enabled: true`. This enables upstream PriceTag's browser key login
+alongside SSO so the bootstrap and benchmark API clients can authenticate. A key
+session has no Keycloak group claims and does not enforce Keycloak MFA. Keep
+ingress restricted; this is not an SSO-only deployment. Ordinary OIDC inputs
+default to `key_login_enabled: false`. Inference-key authentication is separate
+and remains available with browser key login disabled.
+
+The dashboard personas are **Super admin**, **Alice the team manager** and
+**Bob the team member**. Only Super admin receives the `super_admin` role. Alice
+and Bob have role `user`; Bob's manager relationship grants Alice team scope.
+
 ## Prepare the hosts and trust
 
 - Use three fresh RHEL hosts with distinct public and private IPv4 addresses,
@@ -20,6 +32,43 @@ remains the production installation entry point.
   not establish trust. Keep that file and the SSH key user-owned with mode 600.
 - Use a clean, reviewed, published repository commit containing this coordinator.
   Apply fetches that exact commit on each host. No credentials belong in Git.
+
+## Check dedicated RHEL host defaults
+
+On **each fresh host**, using its verified SSH connection, make `/root` private:
+
+```bash
+sudo chmod 700 /root
+```
+
+The certificate-transfer helper requires that private parent. Some RHEL images
+ship `/root` as `0550`; leaving it unchanged stops transfer before any certificate
+is written. This requirement applies to these dedicated testing VMs.
+
+The issuer and observability installers enable firewalld and reject unrelated
+service allowances. Before installation, install/start firewalld on those hosts
+and inspect the active/default zone:
+
+```bash
+sudo dnf install -y firewalld
+sudo systemctl enable --now firewalld
+sudo firewall-cmd --get-active-zones
+sudo firewall-cmd --get-default-zone
+sudo firewall-cmd --list-all
+sudo firewall-cmd --permanent --list-all
+```
+
+If the reviewed zone is `public` and contains the **default Cockpit allowance**,
+remove only that allowance; keep SSH. For a different zone or additional rules,
+review them explicitly rather than resetting the firewall:
+
+```bash
+sudo firewall-cmd --zone=public --remove-service=cockpit
+sudo firewall-cmd --permanent --zone=public --remove-service=cockpit
+```
+
+Do not relax the audit or enable a broad HTTPS rule to make installation pass.
+The installers add only the configured workstation/private-peer allowances.
 
 ## Create the deployment configuration
 
@@ -88,26 +137,25 @@ python3 tests/external-services/services.py --config "$LAB_STATE/services.json" 
 ```
 
 The coordinator generates role-specific certificates, installs issuer and
-observability, builds the gateway's pinned OIDC-capable sources, connects
-telemetry, imports admin/Alice/Bob and creates the requested test population
-(1–10,000 users). Alice manages Bob. Population users receive a USD 5 monthly
-allowance and 24-hour inference keys. The three dashboard personas do not receive
-new inference keys through this step. Browser passwords and inference keys are
-different credentials.
+observability, pulls the primary installer's upstream-published application images,
+and enables private MaaS HTTPS. It imports admin/Alice/Bob and creates the requested
+test population (1–10,000 users). Alice manages Bob. Population users receive a
+USD 5 monthly allowance and 24-hour inference keys. The three dashboard personas
+do not receive inference keys through this step. Browser passwords and inference
+keys are separate credentials.
 
-The pinned metering source is
-[2281e1a](https://github.com/Ladas/pricetag-metering/commit/2281e1a84bfc3b998e7db36bc01bae88130bfcdd),
-matching the [OIDC guide](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/external-auth.md).
-The coordinator supplies this exact revision explicitly rather than relying on
-future installer defaults.
+The gateway uses the same Praxis, MaaS and PriceTag digest/revision pairs as
+`scripts/pricetag/install.py`; the Keycloak HTTPS proxy uses that Praxis image too.
+No fork source build or experimental application-image fallback is selected.
+The auxiliary Keycloak, PostgreSQL and observability images remain pinned to their
+upstream publishers in `tests/external-services/images.json`.
 
-For OTLP metrics and traces, the coordinator explicitly selects the pinned
-`quay.io/opendatahub/praxis-experimental` image. The ordinary installer's tenant
-image default is unchanged and currently lacks OTLP export. The offline plan
-shows the selected digest and expected source revision; the installer verifies
-both the image revision label and host architecture before importing it.
-The installer accepts this selection through `--praxis-image` (digest required)
-and `--praxis-revision` (full Git SHA); supply both together in either image mode.
+**Current limitation:** the published Praxis image does not compile its OTLP
+exporter. The plan and access summary report gateway traces as unavailable.
+The relay collects metrics and logs; its private trace receiver alone is not
+evidence of gateway trace production. See [upstream-image qualification](upstream-profile.md)
+for the exact gap, test boundaries and follow-up work. Do not expect trace panels
+to populate until a compatible upstream image is published and qualified.
 
 ## Connect and verify
 

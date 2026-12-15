@@ -18,6 +18,7 @@ class Host(unittest.TestCase):
             oidc=json.loads((root/'gateway-oidc.json').read_text())
             self.assertEqual(oidc['issuer_url'],'https://identity.lab.example.com:8443/realms/enmaas-lab')
             self.assertEqual(oidc['issuer_private_ip'],'10.0.0.10')
+            self.assertIs(oidc['key_login_enabled'],True)
             self.assertIn('hostname=https://identity.lab.example.com:8443', (root/'keycloak.conf').read_text())
             self.assertIn('hostname-admin=https://localhost:18443', (root/'keycloak.conf').read_text())
             realm=json.loads((root/'realm.json').read_text())
@@ -41,6 +42,8 @@ class Host(unittest.TestCase):
             self.assertNotIn('PublishPort',units['lab-keycloak-db.container'])
             self.assertIn('PublishPort=127.0.0.1:18443:18443',units['lab-keycloak.container'])
             self.assertIn('PublishPort=8443:8443',units['lab-keycloak-proxy.container'])
+            self.assertIn('Image=quay.io/redhat-et/praxis-ai@sha256:',units['lab-keycloak-proxy.container'])
+            self.assertNotIn('praxis-experimental',units['lab-keycloak-proxy.container'])
             self.assertIn('User=999:999',units['lab-keycloak-db.container'])
             for name,text in units.items():
                 if name.endswith('.container'):

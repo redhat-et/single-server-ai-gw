@@ -1,6 +1,5 @@
 """A platform-specific digest must never silently become the cross-host lock."""
 import copy
-import ast
 import json
 import importlib.util
 from pathlib import Path
@@ -11,13 +10,13 @@ spec=importlib.util.spec_from_file_location('platforms',(Path(__file__).resolve(
 p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
 
 class Platforms(unittest.TestCase):
-    def test_issuer_proxy_lock_matches_qualified_telemetry_image(self):
-        tree=ast.parse((p.HERE/'services.py').read_text())
-        constants={target.id:node.value.value for node in tree.body if isinstance(node,ast.Assign)
-                   and isinstance(node.value,ast.Constant) for target in node.targets if isinstance(target,ast.Name)}
+    def test_local_fixture_lock_matches_legacy_runtime(self):
+        # The local fixture remains a separate historical qualification profile;
+        # RHEL proxy units now use the primary installer's upstream image.
         image=json.loads((p.HERE/'images.json').read_text())['praxis']
-        self.assertEqual(image['image'],constants['TELEMETRY_PRAXIS_IMAGE'])
-        self.assertEqual(image['version'].split(':')[-1],'sha-'+constants['TELEMETRY_PRAXIS_REVISION'][:12])
+        runtime=(p.HERE/'gateway-sso.py').read_text()
+        self.assertIn(image['version'].split(':sha-')[-1],runtime)
+        self.assertIn('praxis-experimental',image['image'])
 
     def index(self):
         return {'mediaType':'application/vnd.oci.image.index.v1+json','manifests':[

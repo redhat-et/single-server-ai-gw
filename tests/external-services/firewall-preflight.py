@@ -83,7 +83,8 @@ def validate_service(name, text):
         if fields.get(key):
             raise ValueError('service definition enables additional behavior: '+name)
     destination = fields.get('destination', '')
-    if destination not in (('', 'ipv6: fe80::/64') if name == 'dhcpv6-client' else ('',)):
+    # RHEL firewalld omits the separator space; the permitted network is identical.
+    if destination not in (('', 'ipv6:fe80::/64', 'ipv6: fe80::/64') if name == 'dhcpv6-client' else ('',)):
         raise ValueError('service destination requires review: '+name)
 
 def query(*args):

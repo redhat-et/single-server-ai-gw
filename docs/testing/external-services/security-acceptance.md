@@ -28,9 +28,11 @@ DNS with private peer resolution for the three-host layout; the older public-IP
 issuer path does not satisfy private-only backchannel requirements.
 
 **SSO alone does not enforce administrator MFA.** The pinned PriceTag
-[login handler](https://github.com/Ladas/pricetag-metering/blob/2281e1a84bfc3b998e7db36bc01bae88130bfcdd/internal/handler/auth.go)
-also accepts MaaS keys for browser login. Keycloak OTP would protect only the
-OIDC path. Before claiming MFA protection, enforce the intended policy on direct
+[login handler](https://github.com/redhat-et/pricetag-metering/blob/20fa70499a0b02e49d0d54abae99854c77760e7c/internal/handler/auth.go)
+disables browser key login by default when OIDC is enabled. This testing coordinator
+explicitly opts back in using `key_login_enabled: true` for its bootstrap and
+benchmark clients. Keycloak OTP would therefore protect only the OIDC path.
+Before claiming MFA protection, enforce the intended policy on direct
 key login, management APIs and existing sessions, then test enrollment, recovery,
 role promotion and revocation. Hiding a login form is insufficient. Preserve a
 restricted SSH recovery path. These controls are not provided by this test realm,

@@ -65,13 +65,14 @@ jobs:
           sudo apparmor_parser --replace tests/pricetag/ci.apparmor
           sudo install -d -m 0755 /etc/containers/containers.conf.d
           printf '[containers]\napparmor_profile="pricetag-demo-ci"\n' | sudo tee /etc/containers/containers.conf.d/99-pricetag-demo.conf >/dev/null
-      - name: Build reviewed OIDC and telemetry fixture sources
+      - name: Build historical local OIDC and telemetry fixture sources
         run: |
           git init "$RUNNER_TEMP/metering"
           git -C "$RUNNER_TEMP/metering" fetch --depth 1 https://github.com/Ladas/pricetag-metering.git 2281e1a84bfc3b998e7db36bc01bae88130bfcdd
           git -C "$RUNNER_TEMP/metering" checkout --detach FETCH_HEAD
           # The full SSO fixture has an explicit qualification pin, separate
-          # from the default installer source candidate (see services.py).
+          # from the current three-host upstream-image profile. See
+          # docs/testing/external-services/upstream-profile.md.
           sudo python3 scripts/pricetag/build-metering --source "$RUNNER_TEMP/metering" \
             --revision 2281e1a84bfc3b998e7db36bc01bae88130bfcdd \
             --tag localhost/pricetag-metering:upstream-2281e1a

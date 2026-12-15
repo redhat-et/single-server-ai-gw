@@ -17,6 +17,12 @@ repository before the coordinator can install it on the hosts.
 installation, cross-host telemetry and teardown still need verification on your
 deployment. Keep ingress restricted to your workstation for this first run.
 
+**Application profile:** the three-host coordinator uses the primary installer's
+upstream-published application images. Gateway OTLP traces remain unavailable in
+the pinned Praxis build. Metrics/logs and SSO require runtime checks; the older
+local Podman fixture is separate historical evidence. See
+[upstream-image qualification](../external-services/upstream-profile.md).
+
 ## Prerequisite: Terraform-compatible scoped AWS access
 
 The existing [operator-role bootstrap](../external-services/operator-access.md)

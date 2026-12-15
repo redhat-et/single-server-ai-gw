@@ -86,11 +86,29 @@ class Transport(unittest.TestCase):
             result=subprocess.run([sys.executable,*args],capture_output=True,text=True)
             self.assertNotEqual(result.returncode,0);self.assertEqual(result.stdout,'')
 
+    def test_fresh_population_can_export_inside_its_state_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)/'users';export=state/'profiles.json'
+            with patch('sys.argv',[str(Path(p.__file__)),'--yes','--count','2',
+                    '--state',str(state),'--export',str(export)]), \
+                    patch.object(p.os,'geteuid',return_value=0), \
+                    patch.object(p.private,'read',return_value={'bootstrap_admin':'test-only'}), \
+                    patch.object(p,'Issuer'), \
+                    patch.object(p.population,'run',return_value={'issuer_users_verified':2}) as run, \
+                    patch.object(p.population,'export_profiles',return_value={'profiles':[]}), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                p.main()
+            run.assert_called_once()
+            self.assertEqual(p.population.load(state,'population.json')['count'],2)
+            self.assertEqual(json.loads(export.read_text()),{'profiles':[]})
+            self.assertEqual(state.stat().st_mode&0o777,0o700)
+            self.assertEqual(export.stat().st_mode&0o777,0o600)
+
     def test_export_preflight_fails_before_population_mutations(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);existing=root/'profiles.json';existing.write_text('keep')
             redirected=root/'redirected';redirected.symlink_to(root,target_is_directory=True)
-            for export in (existing,redirected/'new.json'):
+            for export in (existing,redirected/'new.json',root/'missing'/'new.json'):
                 with self.subTest(export=export), \
                         patch('sys.argv',[str(Path(p.__file__)),'--yes','--count','2',
                             '--state',str(root/'users'),'--export',str(export)]), \

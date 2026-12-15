@@ -92,13 +92,19 @@ def main():
     # Preflight the export destination before any users are created; keep the
     # final exclusive write for a destination that only appears later.
     if args.export:
-        directory=population.secure_dir(args.export.parent);os.close(directory)
+        # The coordinator exports into the population directory itself. On a
+        # fresh install initialize() creates and validates that private directory
+        # below; unrelated missing directories must still fail preflight.
+        if args.export.parent!=args.state or args.state.exists() or args.state.is_symlink():
+            directory=population.secure_dir(args.export.parent);os.close(directory)
         if args.export.exists() or args.export.is_symlink():
             raise FileExistsError('Export destination already exists; refuse to overwrite')
     if args.state.exists() or args.state.is_symlink():
         if population.load(args.state,'population.json')['count']!=args.count:
             raise ValueError('Population count differs; do not recreate existing identities')
     else:population.initialize(args.state,args.count)
+    if args.export:
+        directory=population.secure_dir(args.export.parent);os.close(directory)
     result=population.run(args.state,client.create_user,client.inspect_user,prepare=client.access_token)
     if args.export:
         population.save(args.export.parent,args.export.name,population.export_profiles(args.state),exclusive=True)

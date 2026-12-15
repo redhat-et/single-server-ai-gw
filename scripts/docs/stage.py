@@ -50,6 +50,7 @@ PUBLISHED_TESTING_DOCS = frozenset(
         "docs/testing/external-services/observability-rhel.md",
         "docs/testing/external-services/monitoring.md",
         "docs/testing/external-services/three-host-install.md",
+        "docs/testing/external-services/upstream-profile.md",
         "docs/testing/external-services/benchmark.md",
         "docs/testing/external-services/database-profiling.md",
         "docs/testing/external-services/providers.md",

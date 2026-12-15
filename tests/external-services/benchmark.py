@@ -210,7 +210,7 @@ class RhelController:
             quantities=[work['input_tokens'],work['output_tokens']]
             self.summary['expected_tokens_per_request'][subject]=quantities
             self.summary['completed_mock_requests'][subject]=0
-            self.summary['expected_usd_per_user_request'][subject]=str(self.price_preflight(model['model'],quantities))
+            self.summary['expected_usd_per_user_request'][subject]=format(self.price_preflight(model['model'],quantities),'f')
             self.summary['synthetic_personas'][subject]=dict(profile,model=model['id'],user_agent=client_for_api(index,api))
 
         self.save()
