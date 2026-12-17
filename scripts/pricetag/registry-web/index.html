@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Operator model registry</title><link rel="stylesheet" href="/registry.css"><script src="/registry.js" defer></script></head>
+<body><main><h1>Operator model registry</h1><p>Local standalone gateway administration. Use an SSH tunnel to this HTTPS listener and verify its registry certificate.</p>
+<form id="auth"><label>Operator bearer token <input id="token" type="password" autocomplete="off" required></label><button>Connect</button><button type="button" id="disconnect">Disconnect</button></form>
+<p id="status" role="status"></p><section><h2>Registered models</h2><button id="refresh" type="button">Refresh</button><div id="models"></div></section>
+<section><h2>Register or update a model</h2><form id="definition">
+<label>Public model ID <input name="id" required></label><label>Upstream model ID <input name="model" required></label>
+<label>Private HTTP origin <input name="endpoint" placeholder="http://10.0.0.10:8000" required></label>
+<label>Credential alias <input name="credential" required></label>
+<label>Context tokens <input name="context" type="number" min="2" max="262144" required></label><label>Maximum output tokens <input name="output" type="number" min="1" required></label>
+<label>Input USD per million tokens <input name="input_usd_per_million" type="number" min="0" step="any" required></label>
+<label>Output USD per million tokens <input name="output_usd_per_million" type="number" min="0" step="any" required></label>
+<button>Register model</button></form></section></main></body></html>

@@ -24,6 +24,31 @@ from gateway import render as gateway
 
 
 class SetupTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        lock = patch.object(setup, 'GATEWAY_LOCK', Path(temporary.name) / 'gateway.lock')
+        lock.start(); self.addCleanup(lock.stop)
+
+    def test_active_replacement_plans_under_registry_lock_and_honors_recovery_guard(self):
+        with tempfile.TemporaryDirectory() as directory:
+            deploy = Path(directory)
+            (deploy / 'bootstrap.done').touch()
+            def inside(*args):
+                with open(setup.GATEWAY_LOCK, 'a') as second:
+                    with self.assertRaises(BlockingIOError):
+                        setup.fcntl.flock(second, setup.fcntl.LOCK_EX | setup.fcntl.LOCK_NB)
+                return 'locked'
+            with patch.object(setup, 'DEPLOY', deploy), patch.object(setup, '_save_provider', side_effect=inside):
+                self.assertEqual(setup.save_provider('external', {}, 'synthetic', replace=True), 'locked')
+            folder = deploy / 'registry/transactions/pending'
+            folder.mkdir(parents=True)
+            (folder / 'manifest.json').write_text('{"status":"pending"}')
+            with patch.object(setup, 'DEPLOY', deploy), patch.object(setup, '_save_provider') as save:
+                with self.assertRaisesRegex(ValueError, 'recovery'):
+                    setup.save_provider('external', {}, 'synthetic', replace=True)
+                save.assert_not_called()
+
     def test_list_shows_active_models_without_secrets(self):
         with tempfile.TemporaryDirectory() as directory:
             deploy = Path(directory)
@@ -241,7 +266,23 @@ class SetupTest(unittest.TestCase):
                 with self.subTest(provider=provider_name, secure=secure):
                     self.assert_refresh_boundary(provider_name, secure)
 
-    def assert_refresh_boundary(self, provider_name, secure):
+    def test_refresh_preserves_registry_overlay_and_rejects_unowned_edits(self):
+        for provider_name in ('external', 'pricetag'):
+            for secure in (False, True):
+                with self.subTest(provider=provider_name, secure=secure):
+                    self.assert_refresh_boundary(provider_name, secure, managed=True)
+
+    def test_refresh_keeps_private_only_openai_routes_and_can_repeat(self):
+        for provider_name in ('external', 'pricetag'):
+            for secure in (False, True):
+                with self.subTest(provider=provider_name, secure=secure):
+                    self.assert_refresh_boundary(provider_name, secure, managed=True, native_openai=False)
+
+    def test_refresh_after_first_private_model_on_anthropic_only_gateway(self):
+        for secure in (False, True):
+            self.assert_refresh_boundary('external', secure, managed=True, native_openai=False, initial_anthropic=True)
+
+    def assert_refresh_boundary(self, provider_name, secure=False, managed=False, native_openai=True, initial_anthropic=False):
         import yaml
         from provider_config import render
         old = [
@@ -251,12 +292,26 @@ class SetupTest(unittest.TestCase):
              'apis':['openai'],'context':32768,'output':8192}]
         new = {'id':provider_name + '/rits/zai-org/glm-5-3','provider':provider_name,'model':'rits/zai-org/glm-5-3',
                'apis':['anthropic'],'context':262144,'output':65536}
+        if not native_openai:
+            old = old[1:]
+        if initial_anthropic:
+            old[0]['apis'] = ['anthropic']
         original = render(yaml.safe_load((ROOT/'configs/all-in-one/shared-gateway.yaml').read_text()),
-            vllm=False, openai=True, anthropic=False, custom={provider_name:{'openai_url':'https://old.example'}})
+            vllm=False, openai=native_openai, anthropic=False,
+            custom={provider_name:{('anthropic_url' if initial_anthropic else 'openai_url'):'https://old.example'}})
         from maas_transport import CA_DIR, TLS_DIR, VALIDATE_PATH, origin, server_tls
         validate_url = origin(secure) + VALIDATE_PATH
         deployed = gateway(original, old, origins=['https://gateway.example:8443'],
                            body_authoritative=secure, maas_validate_url=validate_url)
+        registry_models = []
+        if managed:
+            from model_registry import patch_gateway, model_entry
+            for suffix in ('a', 'b'):
+                item = dict(id='local/' + suffix, model='private-' + suffix, endpoint='http://10.20.30.40:8000',
+                    context=8192, output=2048, credential='gpu', input_usd_per_million=.1, output_usd_per_million=.3)
+                deployed = patch_gateway(deployed, None, item, old)
+                old.append(model_entry(item))
+                registry_models.append(item)
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory); state=root/'inputs'; deploy=root/'deploy'
             state.mkdir(); (deploy/'gateway').mkdir(parents=True)
@@ -269,6 +324,9 @@ class SetupTest(unittest.TestCase):
                 for file in (deploy/CA_DIR/'ca.pem', deploy/TLS_DIR/'server.pem', deploy/TLS_DIR/'server.key'):
                     file.write_text('fixture')
             (state/'providers.json').write_text(json.dumps(original))
+            if managed:
+                (deploy/'registry').mkdir()
+                (deploy/'registry/models.json').write_text(json.dumps(registry_models))
             (deploy/'models.json').write_text(json.dumps(old))
             (deploy/'gateway/gateway.json').write_text(json.dumps(deployed))
             (deploy/'price-sources.json').write_text(json.dumps({m['id']:m['model'] for m in old}))
@@ -281,7 +339,7 @@ class SetupTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Native gateway settings differ'):
                     setup.refresh_model_files(settings, name=provider_name)
             models=json.loads(files[deploy/'models.json'])
-            self.assertEqual(models,[old[0],new])
+            self.assertEqual(models,[m for m in old if m["provider"] != provider_name and not m["provider"].startswith("registry-")] + [new] + [m for m in old if m["provider"].startswith("registry-")])
             catalog=json.loads(files[deploy/'catalog/models.json'])
             self.assertEqual(catalog,[{k:m[k] for k in ('id','model','provider')} for m in models])
             self.assertTrue(all(set(m)=={'id','model','provider'} for m in catalog))
@@ -310,14 +368,53 @@ class SetupTest(unittest.TestCase):
                 auth_after=[f for f in after[name]['filters'] if f['filter']=='api_key_auth']
                 self.assertEqual(auth_after,auth_before)
             public=catalog_after
-            self.assertEqual([m['id'] for m in json.loads(public['body'])['data']],[old[0]['id'],new['id']])
+            self.assertEqual([m['id'] for m in json.loads(public['body'])['data']],[m['id'] for m in models])
             serialized=json.dumps(updated)
             self.assertNotIn('old-model',serialized)
             self.assertNotIn('old.example',serialized)
             self.assertNotIn('token_rate_limit',serialized)
             self.assertNotIn('manual_jwt',serialized)
             self.assertIn(f'CUSTOM_{provider_name.upper()}_API_KEY',serialized)
-            self.assertIn('api.openai.com',serialized)
+            if native_openai:
+                self.assertIn('api.openai.com',serialized)
+            if managed:
+                # Overlay removal must not hide edits to its owned clusters.
+                for kind, field in (('load_balancer', 'endpoints'), ('credential_injection', 'env_var')):
+                    broken = copy.deepcopy(deployed)
+                    chain = next(c for c in broken['filter_chains'] if c['name'] == 'openai')
+                    clusters = next(f for f in chain['filters'] if f['filter'] == kind)['clusters']
+                    cluster = next(c for c in clusters if c['name'].startswith('registry-'))
+                    cluster[field] = ['10.20.30.41:8000'] if field == 'endpoints' else 'OTHER_API_KEY'
+                    (deploy/'gateway/gateway.json').write_text(json.dumps(broken))
+                    with patch.object(setup, 'STATE', state), patch.object(setup, 'DEPLOY', deploy), \
+                            self.assertRaisesRegex(ValueError, 'registry cluster changed'):
+                        setup.refresh_model_files(settings, name=provider_name)
+                (deploy/'gateway/gateway.json').write_text(json.dumps(deployed))
+                for item in registry_models:
+                    self.assertIn(item['id'], serialized)
+                    self.assertIn(item['endpoint'].removeprefix('http://'), serialized)
+                self.assertEqual(json.loads(files[deploy/'price-sources.json'])['local/a'], 'private-a')
+                self.assertNotIn(deploy/'registry/models.json', files)
+                # Refresh must still reject changes outside the owned overlay.
+                broken = copy.deepcopy(deployed)
+                broken['filter_chains'][0]['filters'].append({'filter':'unmanaged-edit'})
+                (deploy/'gateway/gateway.json').write_text(json.dumps(broken))
+                with patch.object(setup, 'STATE', state), patch.object(setup, 'DEPLOY', deploy), self.assertRaises(ValueError):
+                    setup.refresh_model_files(settings, name=provider_name)
+                (deploy/'gateway/gateway.json').write_text(json.dumps(deployed))
+                conflict = copy.deepcopy(settings)
+                conflict['models'][0]['model'] = registry_models[0]['model']
+                with patch.object(setup, 'STATE', state), patch.object(setup, 'DEPLOY', deploy), self.assertRaisesRegex(ValueError, 'conflicts'):
+                    setup.refresh_model_files(conflict, name=provider_name)
+                if not native_openai:
+                    for path, content in files.items():
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(content)
+                    with patch.object(setup, 'STATE', state), patch.object(setup, 'DEPLOY', deploy), contextlib.redirect_stdout(io.StringIO()):
+                        repeated = setup.refresh_model_files(settings, name=provider_name)
+                    self.assertEqual(json.loads(repeated[deploy/'gateway/gateway.json']), updated)
+
+
 
     def test_messages_bearer_header_is_used_for_discovery_and_inference(self):
         seen = []

@@ -3,16 +3,42 @@ import json
 import math
 import os
 from pathlib import Path
+import pwd
 import re
-import urllib.error
+import stat
+import subprocess
 import urllib.request
 
 DEPLOY = Path('/etc/praxis-pricetag')
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Shared by non-management browser/OIDC callers."""
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def management_command():
+    """Production rootless target, or an explicit root-owned fixture identity."""
+    target = DEPLOY / 'rootful-management-container'
+    try:
+        fd = os.open(str(target), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        uid = pwd.getpwnam('praxis-svc').pw_uid
+        return ['/usr/bin/sudo', '-u', 'praxis-svc', '/usr/bin/env',
+                'XDG_RUNTIME_DIR=/run/user/' + str(uid),
+                '/usr/bin/podman', '--remote=false', 'exec', '-i', 'pricetag-metering']
+    with os.fdopen(fd) as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            raise ValueError('rootful management target must be a root-private regular file')
+        container = source.read(256).strip()
+    if not re.fullmatch(r'[0-9a-f]{64}', container):
+        raise ValueError('rootful management target must contain an immutable container ID')
+    # The disposable rootful demo has no containers in praxis-svc storage.
+    # Its root-private target persists across CLI subprocesses; it is never
+    # inferred from an engine error, an environment variable or a host port.
+    return ['/usr/bin/podman', '--remote=false', 'exec', '-i', container]
 
 
 def request(method, resource, payload=None):
@@ -20,18 +46,34 @@ def request(method, resource, payload=None):
         raise ValueError('run with sudo on the gateway host')
     if resource not in ('users', 'budgets', 'prices', 'policy', 'keys', 'key-revocations'):
         raise ValueError('unsupported management resource')
+    if method not in ('GET', 'PUT', 'POST', 'DELETE'):
+        raise ValueError('unsupported management method')
     secret = (DEPLOY / 'management-secret').read_text().strip()
-    if not secret:
+    if not re.fullmatch(r'[A-Za-z0-9_-]{32,200}', secret):
         raise ValueError('management credential is not configured')
-    req = urllib.request.Request('http://127.0.0.1:18087/api/v1/management/' + resource,
-        None if payload is None else json.dumps(payload).encode(), method=method,
-        headers={'Authorization': 'Bearer ' + secret, 'Content-Type': 'application/json'})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    # Authenticate the destination through the service account's protected
+    # Podman control channel. Never send the bearer to the host's claimable
+    # 18087 port. curl runs inside the actual metering container; the supported
+    # UBI minimal images include it. Missing curl/runtime fails closed.
+    # Pass both headers and payload through stdin, never argv or environment.
+    config = {
+        'url': 'http://127.0.0.1:8080/api/v1/management/' + resource,
+        'request': method,
+        'header': 'Authorization: Bearer ' + secret,
+    }
+    lines = [key + ' = ' + json.dumps(value) for key, value in config.items()]
+    lines.append('header = "Content-Type: application/json"')
+    if payload is not None:
+        lines.append('data = ' + json.dumps(json.dumps(payload)))
     try:
-        with opener.open(req, timeout=30) as response:
-            return json.load(response)
-    except urllib.error.HTTPError as error:
-        raise ValueError(f'PriceTag management returned HTTP {error.code} for {resource}') from None
+        result = subprocess.run([*management_command(), '/usr/bin/curl',
+            '--disable', '--silent', '--show-error', '--fail', '--max-time', '30',
+            '--proxy', '', '--noproxy', '*', '--proto', '=http', '--config', '-'],
+            input='\n'.join(lines) + '\n', text=True, capture_output=True, check=True,
+            timeout=35, cwd='/')
+        return json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise ValueError('authenticated PriceTag management request failed for ' + resource) from None
 
 
 def provision(subject, name=None, budget=None, admin=False):

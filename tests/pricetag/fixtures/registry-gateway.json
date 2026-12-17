@@ -1,0 +1,1193 @@
+{
+  "filter_chains": [
+    {
+      "name": "openai",
+      "filters": [
+        {
+          "filter": "api_key_auth",
+          "validate_url": "http://pricetag-maas:8080/internal/v1/api-keys/validate",
+          "token_header": "authorization",
+          "cache_ttl_seconds": 0,
+          "timeout_seconds": 5
+        },
+        {
+          "filter": "identity_header_guard",
+          "prefix": "x-tenant-"
+        },
+        {
+          "filter": "reject_upgrade",
+          "status": 400,
+          "protocols": []
+        },
+        {
+          "filter": "stream_usage_inject",
+          "max_body_bytes": 10485760,
+          "conditions": [
+            {
+              "when": {
+                "methods": [
+                  "POST"
+                ],
+                "path": "/v1/chat/completions"
+              }
+            }
+          ]
+        },
+        {
+          "filter": "model_access",
+          "mode": "allowlist",
+          "models": [
+            "fixture",
+            "fixture-cheap"
+          ],
+          "group_metadata_key": "x-tenant-group",
+          "max_body_bytes": 33554432
+        },
+        {
+          "filter": "static_response",
+          "status": 200,
+          "body": "{\"object\": \"list\", \"data\": [{\"id\": \"mock/fixture\", \"object\": \"model\", \"created\": 0, \"owned_by\": \"mock\", \"praxis\": {\"provider\": \"mock\", \"upstream_model\": \"fixture\", \"context\": 32768, \"output\": 4096}}, {\"id\": \"mock/demo-cheap\", \"object\": \"model\", \"created\": 0, \"owned_by\": \"mock\", \"praxis\": {\"provider\": \"mock\", \"upstream_model\": \"fixture-cheap\", \"context\": 32768, \"output\": 2048}}]}",
+          "headers": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "conditions": [
+            {
+              "when": {
+                "methods": [
+                  "GET"
+                ],
+                "path": "/v1/models"
+              }
+            }
+          ]
+        },
+        {
+          "filter": "static_response",
+          "status": 405,
+          "body": "Unsupported method",
+          "conditions": [
+            {
+              "unless": {
+                "methods": [
+                  "POST"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "filter": "model_to_header",
+          "header": "X-Gateway-Model",
+          "conditions": [
+            {
+              "when": {
+                "methods": [
+                  "POST"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "filter": "json_body",
+          "on_invalid": "reject",
+          "max_body_bytes": 10485760,
+          "conditions": [
+            {
+              "when": {
+                "methods": [
+                  "POST"
+                ]
+              }
+            }
+          ],
+          "request_extract": [
+            {
+              "pointer": "/model",
+              "header": "X-Gateway-Model"
+            }
+          ]
+        },
+        {
+          "filter": "static_response",
+          "status": 404,
+          "body": "Unknown model",
+          "conditions": [
+            {
+              "unless": {
+                "headers": {
+                  "X-Gateway-Model": "mock/fixture"
+                }
+              }
+            },
+            {
+              "unless": {
+                "headers": {
+                  "X-Gateway-Model": "mock/demo-cheap"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "filter": "static_response",
+          "status": 404,
+          "body": "Unsupported API path",
+          "conditions": [
+            {
+              "unless": {
+                "path": "/v1/responses"
+              }
+            },
+            {
+              "unless": {
+                "path": "/v1/chat/completions"
+              }
+            }
+          ]
+        },
+        {
+          "filter": "intelligent_route",
+          "local_site": "single-server",
+          "model_header": "X-Gateway-Model",
+          "skip_paths": [],
+          "candidates": [
+            {
+              "kind": "inference_model",
+              "name": "mock/fixture",
+              "site": "single-server",
+              "cluster": "mock-openai"
+            },
+            {
+              "kind": "inference_model",
+              "name": "mock/demo-cheap",
+              "site": "single-server",
+              "cluster": "mock-openai"
+            }
+          ],
+          "body_authoritative": true
+        },
+        {
+          "filter": "json_body",
+          "on_invalid": "reject",
+          "request_replace": [
+            {
+              "pointer": "/model",
+              "value": "fixture"
+            }
+          ],
+          "conditions": [
+            {
+              "when": {
+                "methods": [
+                  "POST"
+                ],
+                "headers": {
+                  "X-Gateway-Model": "mock/fixture"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "filter": "json_body",
+          "on_invalid": "reject",
+          "request_replace": [
+            {
+              "pointer": "/model",
+              "value": "fixture-cheap"
+            }
+          ],
+          "conditions": [
+            {
+              "when": {
+                "methods": [
+                  "POST"
+                ],
+                "headers": {
+                  "X-Gateway-Model": "mock/demo-cheap"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "filter": "external_metering",
+          "metering_url": "http://pricetag-metering:8080",
+          "allow_private_endpoint": true,
+          "internal_auth_file": "/run/secrets/pricetag-m2m",
+          "fail_open": false,
+          "timeout_seconds": 5,
+          "source": "secure-single-server",
+          "default_username": "",
+          "default_model": "unknown",
+          "model_policy_check": true,
+          "identity_header_prefix": "x-tenant-",
+          "feature_key": "inference-tokens"
+        },
+        {
+          "filter": "token_count",
+          "provider": "openai",
+          "conditions": [
+            {
+              "unless": {
+                "path": "/v1/messages/count_tokens"
+              }
+            }
+          ]
+        },
+        {
+          "filter": "credential_injection",
+          "clusters": [
+            {
+              "name": "mock-openai",
+              "env_var": "CUSTOM_MOCK_API_KEY",
+              "header": "Authorization",
+              "header_prefix": "Bearer "
+            }
+          ]
+        },
+        {
+          "filter": "headers",
+          "request_remove": [
+            "Authorization",
+            "X-Api-Key",
+            "X-Gateway-Model",
+            "X-Gateway-Provider"
+          ]
+        },
+        {
+          "filter": "load_balancer",
+          "clusters": [
+            {
+              "name": "mock-openai",
+              "endpoints": [
+                "pricetag-provider:18080"
+              ],
+              "http": {
+                "authority": "pricetag-provider:18080",
+                "application_provider": "mock-openai"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "anthropic",
+      "filters": [
+        {
+          "filter": "api_key_auth",
+          "validate_url": "http://pricetag-maas:8080/internal/v1/api-keys/validate",
+          "token_header": "x-api-key",
+          "cache_ttl_seconds": 0,
+          "timeout_seconds": 5
+        },
+        {
+          "filter": "identity_header_guard",
+          "prefix": "x-tenant-"
+        },
+        {
+          "filter": "reject_upgrade",
+          "status": 400,
+          "protocols": []
+        },
+        {
+          "filter": "model_access",
+          "mode": "allowlist",
+          "models": [
+            "fixture",
+            "fixture-cheap"
+          ],
+          "group_metadata_key": "x-tenant-group",
+          "max_body_bytes": 33554432
+        },
+        {
+          "filter": "static_response",
+          "status": 200,
+          "body": "{\"data\": [{\"type\": \"model\", \"id\": \"mock/fixture\", \"display_name\": \"mock/fixture\", \"created_at\": \"1970-01-01T00:00:00Z\", \"praxis\": {\"provider\": \"mock\", \"upstream_model\": \"fixture\", \"context\": 32768, \"output\": 4096}}, {\"type\": \"model\", \"id\": \"mock/demo-cheap\", \"display_name\": \"mock/demo-cheap\", \"created_at\": \"1970-01-01T00:00:00Z\", \"praxis\": {\"provider\": \"mock\", \"upstream_model\": \"fixture-cheap\", \"context\": 32768, \"output\": 2048}}], \"has_more\": false, \"first_id\": \"mock/fixture\", \"last_id\": \"mock/demo-cheap\"}",
+          "headers": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "conditions": [
+            {
+              "when": {
+                "methods": [
+                  "GET"
+                ],
+                "path": "/v1/models"
+              }
+            }
+          ]
+        },
+        {
+          "filter": "static_response",
+          "status": 405,
+          "body": "Unsupported method",
+          "conditions": [
+            {
+              "unless": {
+                "methods": [
+                  "POST"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "filter": "model_to_header",
+          "header": "X-Gateway-Model",
+          "conditions": [
+            {
+              "when": {
+                "methods": [
+                  "POST"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "filter": "json_body",
+          "on_invalid": "reject",
+          "max_body_bytes": 10485760,
+          "conditions": [
+            {
+              "when": {
+                "methods": [
+                  "POST"
+                ]
+              }
+            }
+          ],
+          "request_extract": [
+            {
+              "pointer": "/model",
+              "header": "X-Gateway-Model"
+            }
+          ]
+        },
+        {
+          "filter": "static_response",
+          "status": 404,
+          "body": "Unknown model",
+          "conditions": [
+            {
+              "unless": {
+                "headers": {
+                  "X-Gateway-Model": "mock/fixture"
+                }
+              }
+            },
+            {
+              "unless": {
+                "headers": {
+                  "X-Gateway-Model": "mock/demo-cheap"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "filter": "static_response",
+          "status": 404,
+          "body": "Unsupported API path",
+          "conditions": [
+            {
+              "unless": {
+                "path": "/v1/messages"
+              }
+            },
+            {
+              "unless": {
+                "path": "/v1/messages/count_tokens"
+              }
+            }
+          ]
+        },
+        {
+          "filter": "intelligent_route",
+          "local_site": "single-server",
+          "model_header": "X-Gateway-Model",
+          "skip_paths": [],
+          "candidates": [
+            {
+              "kind": "inference_model",
+              "name": "mock/fixture",
+              "site": "single-server",
+              "cluster": "mock-anthropic"
+            },
+            {
+              "kind": "inference_model",
+              "name": "mock/demo-cheap",
+              "site": "single-server",
+              "cluster": "mock-anthropic"
+            }
+          ],
+          "body_authoritative": true
+        },
+        {
+          "filter": "json_body",
+          "on_invalid": "reject",
+          "request_replace": [
+            {
+              "pointer": "/model",
+              "value": "fixture"
+            }
+          ],
+          "conditions": [
+            {
+              "when": {
+                "methods": [
+                  "POST"
+                ],
+                "headers": {
+                  "X-Gateway-Model": "mock/fixture"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "filter": "json_body",
+          "on_invalid": "reject",
+          "request_replace": [
+            {
+              "pointer": "/model",
+              "value": "fixture-cheap"
+            }
+          ],
+          "conditions": [
+            {
+              "when": {
+                "methods": [
+                  "POST"
+                ],
+                "headers": {
+                  "X-Gateway-Model": "mock/demo-cheap"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "filter": "anthropic_messages_protocol"
+        },
+        {
+          "filter": "external_metering",
+          "metering_url": "http://pricetag-metering:8080",
+          "allow_private_endpoint": true,
+          "internal_auth_file": "/run/secrets/pricetag-m2m",
+          "fail_open": false,
+          "timeout_seconds": 5,
+          "source": "secure-single-server",
+          "default_username": "",
+          "default_model": "unknown",
+          "model_policy_check": true,
+          "identity_header_prefix": "x-tenant-",
+          "feature_key": "inference-tokens"
+        },
+        {
+          "filter": "token_count",
+          "provider": "anthropic",
+          "conditions": [
+            {
+              "unless": {
+                "path": "/v1/messages/count_tokens"
+              }
+            }
+          ]
+        },
+        {
+          "filter": "credential_injection",
+          "clusters": [
+            {
+              "name": "mock-anthropic",
+              "env_var": "CUSTOM_MOCK_API_KEY",
+              "header": "x-api-key",
+              "header_prefix": ""
+            }
+          ]
+        },
+        {
+          "filter": "headers",
+          "request_remove": [
+            "Authorization",
+            "X-Api-Key",
+            "X-Gateway-Model",
+            "X-Gateway-Provider"
+          ]
+        },
+        {
+          "filter": "load_balancer",
+          "clusters": [
+            {
+              "name": "mock-anthropic",
+              "endpoints": [
+                "pricetag-provider:18081"
+              ],
+              "http": {
+                "authority": "pricetag-provider:18081",
+                "application_provider": "mock-anthropic"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "edge",
+      "filters": [
+        {
+          "filter": "request_id"
+        },
+        {
+          "filter": "reject_upgrade",
+          "status": 400,
+          "protocols": []
+        },
+        {
+          "filter": "static_response",
+          "status": 404,
+          "body": "Route not available",
+          "conditions": [
+            {
+              "unless": {
+                "path": "/oauth/login",
+                "methods": [
+                  "GET"
+                ]
+              }
+            },
+            {
+              "unless": {
+                "path": "/oauth/callback",
+                "methods": [
+                  "GET"
+                ]
+              }
+            },
+            {
+              "unless": {
+                "path": "/"
+              }
+            },
+            {
+              "unless": {
+                "path": "/login"
+              }
+            },
+            {
+              "unless": {
+                "path": "/logout"
+              }
+            },
+            {
+              "unless": {
+                "path": "/dashboard"
+              }
+            },
+            {
+              "unless": {
+                "path": "/admin"
+              }
+            },
+            {
+              "unless": {
+                "path": "/manager"
+              }
+            },
+            {
+              "unless": {
+                "path": "/me"
+              }
+            },
+            {
+              "unless": {
+                "path": "/welcome"
+              }
+            },
+            {
+              "unless": {
+                "path": "/account"
+              }
+            },
+            {
+              "unless": {
+                "path": "/management"
+              }
+            },
+            {
+              "unless": {
+                "path": "/admin/impersonate"
+              }
+            },
+            {
+              "unless": {
+                "path": "/me/keys"
+              }
+            },
+            {
+              "unless": {
+                "path": "/whoami"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/whoami"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/pricing"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/dashboard/overview"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/dashboard/groups"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/dashboard/users"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/dashboard/directory-users"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/dashboard/models"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/dashboard/tools"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/dashboard/geo"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/dashboard/cost-centers"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/dashboard/timeline"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/dashboard/recent"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/me/usage/summary"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/me/usage/models"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/me/usage/recent"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/me/keys"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/admin/safety-net"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/admin/models"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/admin/partner-users"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/admin/model-policies"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/admin/pricing-discounts"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/admin/pricing/refresh"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/admin/pricing/reprice"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/org/scope"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/org/usage"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/org/person"
+              }
+            },
+            {
+              "unless": {
+                "path": "/api/v1/org/charts"
+              }
+            },
+            {
+              "unless": {
+                "path_prefix": "/api/v1/management/"
+              }
+            },
+            {
+              "unless": {
+                "path_prefix": "/me/keys/"
+              }
+            },
+            {
+              "unless": {
+                "path_prefix": "/api/v1/me/keys/"
+              }
+            },
+            {
+              "unless": {
+                "path_prefix": "/api/v1/admin/partner-users/"
+              }
+            },
+            {
+              "unless": {
+                "path_prefix": "/api/v1/admin/pricing/reprice/"
+              }
+            },
+            {
+              "unless": {
+                "path": "/v1/models",
+                "methods": [
+                  "GET"
+                ]
+              }
+            },
+            {
+              "unless": {
+                "path": "/v1/chat/completions",
+                "methods": [
+                  "POST"
+                ]
+              }
+            },
+            {
+              "unless": {
+                "path": "/v1/responses",
+                "methods": [
+                  "POST"
+                ]
+              }
+            },
+            {
+              "unless": {
+                "path": "/v1/messages",
+                "methods": [
+                  "POST"
+                ]
+              }
+            },
+            {
+              "unless": {
+                "path": "/v1/messages/count_tokens",
+                "methods": [
+                  "POST"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "filter": "rate_limit",
+          "mode": "global",
+          "rate": 30,
+          "burst": 120
+        },
+        {
+          "filter": "static_response",
+          "status": 200,
+          "body": "{\"object\": \"list\", \"data\": [{\"id\": \"mock/fixture\", \"object\": \"model\", \"created\": 0, \"owned_by\": \"mock\", \"praxis\": {\"provider\": \"mock\", \"upstream_model\": \"fixture\", \"context\": 32768, \"output\": 4096, \"apis\": [\"openai\", \"anthropic\"]}}, {\"id\": \"mock/demo-cheap\", \"object\": \"model\", \"created\": 0, \"owned_by\": \"mock\", \"praxis\": {\"provider\": \"mock\", \"upstream_model\": \"fixture-cheap\", \"context\": 32768, \"output\": 2048, \"apis\": [\"openai\", \"anthropic\"]}}]}",
+          "headers": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "conditions": [
+            {
+              "when": {
+                "path": "/v1/models",
+                "methods": [
+                  "GET"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "filter": "router",
+          "routes": [
+            {
+              "path": "/v1/messages",
+              "cluster": "authenticated-anthropic"
+            },
+            {
+              "path": "/v1/messages/count_tokens",
+              "cluster": "authenticated-anthropic"
+            },
+            {
+              "path": "/v1/responses",
+              "cluster": "authenticated-openai"
+            },
+            {
+              "path": "/v1/chat/completions",
+              "cluster": "authenticated-openai"
+            },
+            {
+              "path": "/",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/login",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/logout",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/dashboard",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/admin",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/manager",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/me",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/welcome",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/account",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/management",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/admin/impersonate",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/me/keys",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/whoami",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/whoami",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/pricing",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/dashboard/overview",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/dashboard/groups",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/dashboard/users",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/dashboard/directory-users",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/dashboard/models",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/dashboard/tools",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/dashboard/geo",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/dashboard/cost-centers",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/dashboard/timeline",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/dashboard/recent",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/me/usage/summary",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/me/usage/models",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/me/usage/recent",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/me/keys",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/admin/safety-net",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/admin/models",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/admin/partner-users",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/admin/model-policies",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/admin/pricing-discounts",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/admin/pricing/refresh",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/admin/pricing/reprice",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/org/scope",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/org/usage",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/org/person",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/api/v1/org/charts",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/oauth/login",
+              "cluster": "dashboard"
+            },
+            {
+              "path": "/oauth/callback",
+              "cluster": "dashboard"
+            },
+            {
+              "path_prefix": "/api/v1/management/",
+              "cluster": "dashboard"
+            },
+            {
+              "path_prefix": "/me/keys/",
+              "cluster": "dashboard"
+            },
+            {
+              "path_prefix": "/api/v1/me/keys/",
+              "cluster": "dashboard"
+            },
+            {
+              "path_prefix": "/api/v1/admin/partner-users/",
+              "cluster": "dashboard"
+            },
+            {
+              "path_prefix": "/api/v1/admin/pricing/reprice/",
+              "cluster": "dashboard"
+            }
+          ]
+        },
+        {
+          "filter": "load_balancer",
+          "clusters": [
+            {
+              "name": "authenticated-openai",
+              "endpoints": [
+                "127.0.0.1:18082"
+              ]
+            },
+            {
+              "name": "authenticated-anthropic",
+              "endpoints": [
+                "127.0.0.1:18083"
+              ]
+            },
+            {
+              "name": "dashboard",
+              "endpoints": [
+                "127.0.0.1:18085"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "dashboard",
+      "filters": [
+        {
+          "filter": "headers",
+          "request_remove": [
+            "Authorization",
+            "X-Api-Key",
+            "X-MaaS-Username",
+            "X-MaaS-Group",
+            "X-MaaS-Subscription",
+            "X-Tenant-Username",
+            "X-Tenant-Group",
+            "X-Tenant-Subscription",
+            "X-Tenant-Model",
+            "X-Forwarded-User",
+            "X-Forwarded-Groups",
+            "X-Forwarded-Real-User"
+          ]
+        },
+        {
+          "filter": "router",
+          "routes": [
+            {
+              "path_prefix": "/",
+              "cluster": "metering"
+            }
+          ]
+        },
+        {
+          "filter": "load_balancer",
+          "clusters": [
+            {
+              "name": "metering",
+              "endpoints": [
+                "pricetag-metering:8080"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "admin": {
+    "address": "127.0.0.1:9901",
+    "metrics_address": "127.0.0.1:9902"
+  },
+  "insecure_options": {
+    "allow_private_endpoints": true,
+    "allow_private_upstreams": true
+  },
+  "listeners": [
+    {
+      "name": "https",
+      "address": "0.0.0.0:8443",
+      "filter_chains": [
+        "edge"
+      ],
+      "tls": {
+        "certificates": [
+          {
+            "cert_path": "/etc/praxis/tls.pem",
+            "key_path": "/etc/praxis/tls-key.pem"
+          }
+        ]
+      }
+    },
+    {
+      "name": "authenticated-openai",
+      "address": "127.0.0.1:18082",
+      "filter_chains": [
+        "openai"
+      ]
+    },
+    {
+      "name": "authenticated-anthropic",
+      "address": "127.0.0.1:18083",
+      "filter_chains": [
+        "anthropic"
+      ]
+    },
+    {
+      "name": "dashboard-boundary",
+      "address": "127.0.0.1:18085",
+      "filter_chains": [
+        "dashboard"
+      ]
+    }
+  ]
+}

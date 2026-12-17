@@ -18,6 +18,7 @@ deployment and usage guides for users are maintained in
 - [AWS PriceTag runbook](testing/aws-pricetag.md)
 - [Mock provider tests](testing/mocked-provider.md)
 - [PriceTag pilot limits and qualification](testing/pricetag.md)
+- [Standalone model registry security audit](development/model-registry-security-audit.md)
 - [PriceTag performance procedure](testing/pricetag-perf.md)
 
 ## Development notes
