@@ -44,15 +44,3 @@ bootc/       RHEL bootc image definitions for Praxis and vLLM
 docs/        Operator and test runbooks
 ```
 
-## Documentation
-
-The operator runbooks are published at
-[redhat-et.github.io/enmaas-mini](https://redhat-et.github.io/enmaas-mini/).
-User-facing deployment and usage guides are maintained in
-[enmaas-docs](https://github.com/redhat-et/enmaas-docs).
-
-To build the runbook site locally, run:
-
-```console
-scripts/docs/serve build
-```
