@@ -90,17 +90,17 @@ class DeploymentTests(unittest.TestCase):
         inventory={'deployment_id':self.name,'topology':'full','hosts':{
             role:{'public_ip':f'192.0.2.{index+1}','private_ip':f'10.80.{index}.10'}
             for index,role in enumerate(('gateway','keycloak','observability'))}}
-        options=dict(revision='a'*40,source_repository='https://github.com/Ladas/enmaas-mini.git',
+        options=dict(revision='a'*40,source_repository='https://github.com/Ladas/single-server-ai-gw.git',
                      ssh_key='/private/test/key',known_hosts='/private/test/known_hosts',
                      tls_directory='/private/test/tls',issuer_name='identity.example.test',
                      workstation_cidr='192.0.2.50/32')
         result=deploy.service_config(inventory,options)
         self.assertEqual(result['hosts']['gateway']['ssh'],'ec2-user@192.0.2.1')
-        self.assertEqual(result['repository'],'/opt/enmaas-mini/'+self.name)
+        self.assertEqual(result['repository'],'/opt/single-server-ai-gw/'+self.name)
         self.assertFalse(result['external_database'])
         self.assertEqual(result['population_count'],10000)
         for key,value in [('revision','main'),('ssh_key','/tmp/../key'),
-                          ('source_repository','https://token@github.com/Ladas/enmaas-mini.git'),
+                          ('source_repository','https://token@github.com/Ladas/single-server-ai-gw.git'),
                           ('workstation_cidr','0.0.0.0/0'),('issuer_name','https://bad')]:
             with self.assertRaises(ValueError):deploy.service_config(inventory,dict(options,**{key:value}))
         original=inventory['hosts']['gateway']['private_ip']

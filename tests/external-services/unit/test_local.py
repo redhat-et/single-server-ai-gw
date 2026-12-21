@@ -135,7 +135,7 @@ class LocalLab(unittest.TestCase):
             lab.configure(root, certificates=False)
             realm = json.loads((root/'realm.json').read_text())
             clients = {c['clientId']: c for c in realm['clients']}
-            gateway = clients['enmaas-mini']
+            gateway = clients['single-server-ai-gw']
             self.assertNotEqual(gateway['secret'], clients['observability']['secret'])
             self.assertEqual(gateway['redirectUris'], ['https://localhost:28443/oauth/callback'])
             self.assertEqual(gateway['attributes']['post.logout.redirect.uris'], 'https://localhost:28443/login')
@@ -148,7 +148,7 @@ class LocalLab(unittest.TestCase):
                 self.assertEqual(identities[user['username']], user['id'])
             self.assertEqual(len(set(identities.values())), 3)
             config = json.loads((root/'gateway-oidc.json').read_text())
-            self.assertEqual(config['client_id'], 'enmaas-mini')
+            self.assertEqual(config['client_id'], 'single-server-ai-gw')
             self.assertEqual(config['client_secret'], gateway['secret'])
 
     def test_management_client_is_explicit_local_test_only(self):

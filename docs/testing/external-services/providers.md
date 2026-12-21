@@ -81,7 +81,7 @@ ssh -i "$SSH_KEY" "$RHEL_HOST"
 ```
 
 On the gateway, change into the installed checkout. For a coordinated installation,
-its path is `/opt/enmaas-mini/<deployment-id>` from the service configuration; for
+its path is `/opt/single-server-ai-gw/<deployment-id>` from the service configuration; for
 a manual installation, use the directory where you ran the installer. Run the
 following commands there.
 

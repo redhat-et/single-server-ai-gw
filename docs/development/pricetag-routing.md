@@ -74,4 +74,4 @@ Keep the generated rewrite rules when using this image.
 [Mock deployment checks](../testing/pricetag-demo-ci.md) cover protocol routing,
 credential separation, alias spoofing, accounting and authorization. Wider
 provider management remains follow-up work in
-[enMAAS Mini #3](https://github.com/redhat-et/enmaas-mini/issues/3).
+[Single Server AI Gateway #3](https://github.com/redhat-et/single-server-ai-gw/issues/3).

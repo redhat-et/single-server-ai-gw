@@ -80,7 +80,7 @@ else:
     def test_supported_targets_build_isolated_contexts(self):
         for target in ("praxis", "vllm-cpu", "vllm-gpu"):
             self.log.unlink(missing_ok=True)
-            result = self.run_build(target, "localhost/enmaas-mini")
+            result = self.run_build(target, "localhost/single-server-ai-gw")
             self.assertEqual(result.returncode, 0, result.stderr)
             calls = [json.loads(line) for line in self.log.read_text().splitlines()]
             self.assertTrue(any(call[:1] == ["build"] for call in calls))

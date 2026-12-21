@@ -101,17 +101,17 @@ assert 'prepare' not in sys.modules
 
     def test_aws_clone_enters_the_created_directory(self):
         source = (ROOT / 'docs/testing/aws-pricetag.md').read_text()
-        self.assertRegex(source, r'git clone https://github.com/redhat-et/enmaas-mini.git\ncd enmaas-mini')
+        self.assertRegex(source, r'git clone https://github.com/redhat-et/single-server-ai-gw.git\ncd single-server-ai-gw')
 
     def test_imported_issue_numbers_are_not_retargeted_to_the_new_repository(self):
         for path in (ROOT / 'docs').rglob('*.md'):
             with self.subTest(path=path.relative_to(ROOT)):
                 self.assertNotRegex(path.read_text(),
-                    r'https://github.com/redhat-et/enmaas-mini/(?:issues|pull)/(?:45|58|91|92|100|103|104)(?![0-9])')
+                    r'https://github.com/redhat-et/(?:single-server-ai-gw|enmaas-mini)/(?:issues|pull)/(?:45|58|91|92|100|103|104)(?![0-9])')
 
     def test_bootc_is_explicitly_opt_in_and_remains_fork_isolated(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/bootc-images.yml').read_text())
         condition = workflow['jobs']['build']['if']
         self.assertIn("vars.BOOTC_IMAGE_BUILDS_ENABLED == 'true'", condition)
-        self.assertIn("github.repository == 'redhat-et/enmaas-mini'", condition)
+        self.assertIn("github.repository == 'redhat-et/single-server-ai-gw'", condition)
         self.assertIn('github.event.pull_request.head.repo.fork == false', condition)

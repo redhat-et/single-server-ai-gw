@@ -78,7 +78,7 @@ Create `installer.json` outside the repository:
 ```json
 {
   "revision": "REVIEWED_40_CHARACTER_COMMIT",
-  "source_repository": "https://github.com/redhat-et/enmaas-mini.git",
+  "source_repository": "https://github.com/redhat-et/single-server-ai-gw.git",
   "ssh_key": "/absolute/path/to/private-key",
   "known_hosts": "/absolute/path/to/verified-known-hosts",
   "tls_directory": "/absolute/path/to/new-private-tls-directory",

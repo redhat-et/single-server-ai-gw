@@ -50,11 +50,11 @@ def validate(config):
         value=config[name]
         if not isinstance(value,str) or not re.fullmatch(r'/[A-Za-z0-9_./-]+',value) or '..' in Path(value).parts:
             raise ValueError('Use an absolute path without expansion or traversal: '+name)
-    if config['repository']!='/opt/enmaas-mini/'+config['deployment']:
-        raise ValueError('Repository must use the deployment-owned /opt/enmaas-mini directory')
+    if config['repository']!='/opt/single-server-ai-gw/'+config['deployment']:
+        raise ValueError('Repository must use the deployment-owned /opt/single-server-ai-gw directory')
     if (not isinstance(config['source_repository'],str)
-            or not re.fullmatch(r'https://github[.]com/[A-Za-z0-9][A-Za-z0-9-]{0,38}/enmaas-mini[.]git',config['source_repository'])):
-        raise ValueError('Use a public GitHub enmaas-mini repository URL without credentials')
+            or not re.fullmatch(r'https://github[.]com/[A-Za-z0-9][A-Za-z0-9-]{0,38}/single-server-ai-gw[.]git',config['source_repository'])):
+        raise ValueError('Use a public GitHub single-server-ai-gw repository URL without credentials')
     if type(config['population_count']) is not int or not 1<=config['population_count']<=10000:
         raise ValueError('Choose 1–10000 synthetic users')
     if type(config['external_database']) is not bool:raise ValueError('external_database must be boolean')

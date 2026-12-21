@@ -20,7 +20,7 @@ GitHub's Ubuntu kernel/AppArmor environment; CI must pass separately.
 
 ## 1. Validate the selected source
 
-Run from the enMAAS Mini checkout. Set the source to the reviewed PriceTag checkout:
+Run from the Single Server AI Gateway checkout. Set the source to the reviewed PriceTag checkout:
 
 ```sh
 METERING_SOURCE=/absolute/path/to/pricetag-metering

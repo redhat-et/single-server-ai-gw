@@ -41,7 +41,7 @@ def configure(root,issuer,gateway,observability,*,issuer_name=None,issuer_privat
         callback='/oauth2/callback' if client['clientId']=='observability' else '/oauth/callback'
         client['redirectUris']=[f'https://{target}:8443{callback}']
         client['webOrigins']=[f'https://{target}:8443']
-        if client['clientId']=='enmaas-mini':
+        if client['clientId']=='single-server-ai-gw':
             client['attributes']['post.logout.redirect.uris']=f'https://{target}:8443/login'
     lab.write(root,'realm.json',realm)
     lab.write(root,'keycloak.conf',f'''db=postgres
@@ -60,7 +60,7 @@ bootstrap-admin-username=lab-bootstrap
 bootstrap-admin-password={credentials['bootstrap_admin']}
 ''')
     lab.write(root,'gateway-oidc.json',{'issuer_url':f'https://{issuer}:8443/realms/enmaas-lab',
-        'client_id':'enmaas-mini','client_secret':credentials['gateway_oidc'],
+        'client_id':'single-server-ai-gw','client_secret':credentials['gateway_oidc'],
         'ca_file':'/root/enmaas-inputs/issuer-ca.pem',
         **({'issuer_private_ip':mapping.split(':',1)[1]} if mapping else {})})
     proxy={'admin':{'address':'127.0.0.1:9901'},

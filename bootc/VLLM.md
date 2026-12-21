@@ -7,12 +7,12 @@ credentials, or a remote gateway.
 ## Select and boot an image
 
 ```console
-sudo bootc switch quay.io/redhat-et/enmaas-mini-vllm-cpu:v0.1
+sudo bootc switch quay.io/redhat-et/single-server-ai-gw-vllm-cpu:v0.1
 sudo bootc status
 sudo systemctl reboot
 ```
 
-Use `enmaas-mini-vllm-gpu:v0.1` for an NVIDIA host. After reboot, verify the
+Use `single-server-ai-gw-vllm-gpu:v0.1` for an NVIDIA host. After reboot, verify the
 service:
 
 ```console

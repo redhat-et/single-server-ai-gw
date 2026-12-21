@@ -3,7 +3,7 @@
 # Call functions in `if` or `||` guards, including when the caller has errexit.
 
 if [ ! -f scripts/aws/rhel-vm ]; then
-  printf 'Run from the reviewed enmaas-mini repository root.\n' >&2
+  printf 'Run from the reviewed single-server-ai-gw repository root.\n' >&2
   return 1
 fi
 AWS_TEST_REPO="$PWD"

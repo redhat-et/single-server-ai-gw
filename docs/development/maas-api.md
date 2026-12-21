@@ -8,7 +8,7 @@ It preserves the private API boundary, finite keys and PostgreSQL storage.
 
 The published revision
 [`b169f5a`](https://github.com/redhat-et/maas-api/commit/b169f5a725c30edfb2aafaa289d3621ffaf27345)
-includes the EnMaaS bulk-revoke route registration from
+includes the Single Server AI Gateway bulk-revoke route registration from
 [maas-api #3](https://github.com/redhat-et/maas-api/pull/3) (merged as
 `e6ddbc7`) and is published in the organization-owned
 `quay.io/redhat-et/enmaas-api` repository

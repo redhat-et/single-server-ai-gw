@@ -95,7 +95,7 @@ def main():
     credentials = json.loads(Path('/run/secrets/credentials.json').read_text())
     identities = json.loads(Path('/run/secrets/identities.json').read_text())
     for client_id, credential, callback in (
-        ('enmaas-mini', 'gateway_oidc', 'https://localhost:28443/oauth/callback'),
+        ('single-server-ai-gw', 'gateway_oidc', 'https://localhost:28443/oauth/callback'),
         ('observability', 'oidc', 'https://localhost:19443/oauth2/callback'),
     ):
         for name in ('admin', 'alice', 'bob'):
@@ -116,7 +116,7 @@ def main():
                 headers={'Authorization': 'Bearer ' + tokens['access_token']})))
             if user['sub'] != identities[name]:
                 raise RuntimeError('wrong immutable identity')
-            if client_id == 'enmaas-mini' and user.get('rhatUUID') != identities[name]:
+            if client_id == 'single-server-ai-gw' and user.get('rhatUUID') != identities[name]:
                 raise RuntimeError('missing immutable partner identity')
             if client_id == 'observability' and user.get('groups', []) != (
                 ['/observability-admin'] if name == 'admin' else []

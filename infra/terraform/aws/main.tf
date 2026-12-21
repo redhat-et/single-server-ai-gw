@@ -79,7 +79,7 @@ resource "aws_route_table_association" "host" {
 resource "aws_security_group" "host" {
   for_each    = local.hosts
   name        = "${var.deployment_id}-${each.key}"
-  description = "EnMaaS ${each.key}: restricted browser and SSH, explicit private peers"
+  description = "Single Server AI Gateway ${each.key}: restricted browser and SSH, explicit private peers"
   vpc_id      = aws_vpc.deployment.id
   tags        = merge(local.tags, { Name = "${var.deployment_id}-${each.key}" })
 }

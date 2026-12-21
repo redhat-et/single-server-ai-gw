@@ -100,7 +100,7 @@ def service_configuration(manifest,journal,aws,*,issuer_name,known_hosts,tls_dir
         cidrs.add(source)
     if len(cidrs)!=1:raise ValueError('Workstation source differs between service hosts')
     config={'version':1,'deployment':manifest['id'],'revision':revision,
-            'repository':'/opt/enmaas-mini/'+manifest['id'],'source_repository':source_repository,
+            'repository':'/opt/single-server-ai-gw/'+manifest['id'],'source_repository':source_repository,
             'ssh_key':manifest['ssh_key_path'],'known_hosts':str(known_hosts),'tls_directory':str(tls_directory),
             'issuer_name':issuer_name,'workstation_cidr':next(iter(cidrs)),
             'external_database':external_database,'population_count':population_count,

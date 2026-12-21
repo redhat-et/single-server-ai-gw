@@ -10,7 +10,7 @@ whole result directory: it also contains test keys and saved configuration.
 From the workstation installation shell, restore `RHEL_HOST` and `SSH_OPTS` for
 the **gateway**. Replace `DEPLOYMENT_ID` with the installed checkout's ID and
 `RUN_ID` with the run ID printed by the benchmark. For a manually installed
-checkout, use its actual path instead of `/opt/enmaas-mini/DEPLOYMENT_ID`.
+checkout, use its actual path instead of `/opt/single-server-ai-gw/DEPLOYMENT_ID`.
 
 ```sh
 (
@@ -18,7 +18,7 @@ checkout, use its actual path instead of `/opt/enmaas-mini/DEPLOYMENT_ID`.
   umask 077
   set -C
   ssh "${SSH_OPTS[@]}" "$RHEL_HOST" \
-    'sudo -n python3 /opt/enmaas-mini/DEPLOYMENT_ID/tests/external-services/report-bundle.py export /root/pricetag-admin/scenario-perf-RUN_ID' \
+    'sudo -n python3 /opt/single-server-ai-gw/DEPLOYMENT_ID/tests/external-services/report-bundle.py export /root/pricetag-admin/scenario-perf-RUN_ID' \
     > benchmark-results.tar
   python3 tests/external-services/report-bundle.py import \
     benchmark-results.tar .state/benchmark-results

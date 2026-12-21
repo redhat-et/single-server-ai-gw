@@ -114,8 +114,8 @@ def service_config(inventory, options):
         raise ValueError('Full service handoff requires exactly three hosts')
     if not re.fullmatch(r'[a-f0-9]{40}',options['revision']):
         raise ValueError('Pin a reviewed 40-character service commit')
-    if not re.fullmatch(r'https://github[.]com/[A-Za-z0-9-]+/enmaas-mini[.]git',options['source_repository']):
-        raise ValueError('Use a credential-free enmaas-mini GitHub URL')
+    if not re.fullmatch(r'https://github[.]com/[A-Za-z0-9-]+/single-server-ai-gw[.]git',options['source_repository']):
+        raise ValueError('Use a credential-free single-server-ai-gw GitHub URL')
     for field in ('ssh_key','known_hosts','tls_directory'):
         if not re.fullmatch(r'/[A-Za-z0-9_./-]+',options[field]) or '..' in Path(options[field]).parts:
             raise ValueError('Use absolute simple paths for '+field)
@@ -133,7 +133,7 @@ def service_config(inventory, options):
         hosts[role]={'ssh':'ec2-user@'+public,'private_ip':str(private)}
     if len({host['ssh'] for host in hosts.values()})!=3 or len({host['private_ip'] for host in hosts.values()})!=3:
         raise ValueError('Use three distinct public and private host addresses')
-    return dict(options,version=1,deployment=deployment,repository='/opt/enmaas-mini/'+deployment,
+    return dict(options,version=1,deployment=deployment,repository='/opt/single-server-ai-gw/'+deployment,
                 external_database=False,hosts=hosts,population_count=10000)
 
 

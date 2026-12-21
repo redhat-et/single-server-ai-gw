@@ -124,7 +124,7 @@ python3 tests/external-services/infrastructure-info.py \
   --service-config "$LAB_STATE/services.json" \
   --issuer-name "$ISSUER_NAME" --known-hosts "$KNOWN_HOSTS" \
   --tls-directory "$LAB_STATE/tls" --revision "$(git rev-parse HEAD)" \
-  --source-repository https://github.com/redhat-et/enmaas-mini.git \
+  --source-repository https://github.com/redhat-et/single-server-ai-gw.git \
   --population-count 20
 ```
 

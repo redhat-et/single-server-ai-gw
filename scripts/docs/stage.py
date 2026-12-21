@@ -73,7 +73,7 @@ PUBLISHED_TESTING_DOCS = frozenset(
 EXCLUDED_SOURCES: tuple[Path, ...] = (
     # Internal architecture decision record with live account and ARN details.
     ROOT / "docs/development/enmaas-vs-mini-production-readiness.md",
-    # Internal EnMaaS production-topology visualizer assets: real cluster
+    # Internal Single Server AI Gateway production-topology visualizer assets: real cluster
     # hosts, service-account paths and secret names. Kept for maintainers under
     # docs/architecture/, never staged with any sibling asset.
     ROOT / "docs/architecture",

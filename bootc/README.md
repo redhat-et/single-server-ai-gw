@@ -15,9 +15,9 @@ for x86_64 Linux Podman builders.
 
 ```console
 export RHEL_BOOTC_IMAGE=registry.redhat.io/rhel9/rhel-bootc@sha256:DIGEST
-sudo bootc/build praxis localhost/enmaas-mini
-sudo bootc/build vllm-cpu localhost/enmaas-mini
-sudo bootc/build vllm-gpu localhost/enmaas-mini
+sudo bootc/build praxis localhost/single-server-ai-gw
+sudo bootc/build vllm-cpu localhost/single-server-ai-gw
+sudo bootc/build vllm-gpu localhost/single-server-ai-gw
 ```
 
 Set `RHSM_ORG_ID` and `RHSM_ACTIVATION_KEY` together on a builder that needs
