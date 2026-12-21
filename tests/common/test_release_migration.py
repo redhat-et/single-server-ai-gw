@@ -107,7 +107,7 @@ assert 'prepare' not in sys.modules
         for path in (ROOT / 'docs').rglob('*.md'):
             with self.subTest(path=path.relative_to(ROOT)):
                 self.assertNotRegex(path.read_text(),
-                    r'https://github.com/redhat-et/single-server-ai-gw/(?:issues|pull)/(?:45|58|91|92|100|103|104)(?![0-9])')
+                    r'https://github.com/redhat-et/(?:single-server-ai-gw|enmaas-mini)/(?:issues|pull)/(?:45|58|91|92|100|103|104)(?![0-9])')
 
     def test_bootc_is_explicitly_opt_in_and_remains_fork_isolated(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/bootc-images.yml').read_text())
