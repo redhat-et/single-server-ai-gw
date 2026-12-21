@@ -5,8 +5,8 @@ all-in-one and remote JWT deployment paths use a different Praxis build.
 Replacing their default globally is not qualified.
 
 This is a separate component experiment following [PriceTag qualification
-#81](https://github.com/redhat-et/enmaas-mini/pull/81) and [Go MaaS
-qualification #82](https://github.com/redhat-et/enmaas-mini/pull/82).
+#81](https://github.com/redhat-et/single-server-ai-gw/pull/81) and [Go MaaS
+qualification #82](https://github.com/redhat-et/single-server-ai-gw/pull/82).
 No image default, configuration filter or enforcement behavior changes here.
 
 ## Immutable inputs

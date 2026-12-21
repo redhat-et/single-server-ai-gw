@@ -28,16 +28,16 @@ class Realm(unittest.TestCase):
                 self.assertEqual(str(uuid.UUID(user['id'])), identities[user['username']])
                 self.assertEqual(user['groups'], ['/observability-admin'] if user['username']=='admin' else [])
             clients = {client['clientId']: client for client in config['clients']}
-            self.assertEqual(set(clients), {'enmaas-mini', 'observability'})
+            self.assertEqual(set(clients), {'single-server-ai-gw', 'observability'})
             for client in clients.values():
                 self.assertFalse(client['publicClient'])
                 self.assertFalse(client['directAccessGrantsEnabled'])
                 self.assertTrue(client['standardFlowEnabled'])
                 self.assertFalse(any('*' in value for value in client['redirectUris']))
-            mapping = clients['enmaas-mini']['protocolMappers'][0]['config']
+            mapping = clients['single-server-ai-gw']['protocolMappers'][0]['config']
             self.assertEqual(mapping['user.attribute'], 'id')
             self.assertEqual(mapping['claim.name'], 'rhatUUID')
-            self.assertEqual(clients['enmaas-mini']['attributes']['pkce.code.challenge.method'], 'S256')
+            self.assertEqual(clients['single-server-ai-gw']['attributes']['pkce.code.challenge.method'], 'S256')
             for path in root.iterdir():
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             snapshot = {path.name: path.read_bytes() for path in root.iterdir()}

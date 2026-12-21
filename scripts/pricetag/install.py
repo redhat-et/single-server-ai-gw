@@ -19,8 +19,8 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-# Public Go MaaS API, using its explicit Kubernetes-free EnMaaS profile.
-# b169f5a includes the EnMaaS bulk-revoke route registered by maas-api #3.
+# Public Go MaaS API, using its explicit Kubernetes-free Single Server AI Gateway profile.
+# b169f5a includes the Single Server AI Gateway bulk-revoke route registered by maas-api #3.
 MAAS_COMMIT = 'b169f5a725c30edfb2aafaa289d3621ffaf27345'
 # Published image provenance remains separate from the source-build candidate.
 # redhat-et/pricetag-metering publishes quay.io/redhat-et/pricetag-metering

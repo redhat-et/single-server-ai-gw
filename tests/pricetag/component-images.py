@@ -23,7 +23,7 @@ from maas_transport import CA_DIR, MAAS_HOST, TLS_DIR, VALIDATE_PATH, origin, se
 from maas_tls_fixture import bundle, mount_options
 
 METERING_ORIGIN = 'https://gateway.example'
-OWNER_LABEL = 'io.enmaas-mini.component-test'
+OWNER_LABEL = 'io.single-server-ai-gw.component-test'
 
 
 def podman(*args, **kwargs):

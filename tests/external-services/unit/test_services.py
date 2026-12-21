@@ -16,7 +16,7 @@ s=importlib.util.module_from_spec(spec);spec.loader.exec_module(s)
 class Services(unittest.TestCase):
     def config(self):
         return {'version':1,'deployment':'em-lab-abcdef123456','revision':'a'*40,
-            'repository':'/opt/enmaas-mini/em-lab-abcdef123456','source_repository':'https://github.com/redhat-et/enmaas-mini.git','ssh_key':'/tmp/lab-key',
+            'repository':'/opt/single-server-ai-gw/em-lab-abcdef123456','source_repository':'https://github.com/redhat-et/single-server-ai-gw.git','ssh_key':'/tmp/lab-key',
             'known_hosts':'/tmp/known-hosts','tls_directory':'/tmp/lab-tls',
             'issuer_name':'identity.lab.example.com','workstation_cidr':'192.0.2.8/32',
             'external_database':False,'population_count':20,
@@ -154,7 +154,7 @@ class Services(unittest.TestCase):
         import copy
         bad=[None,dict(self.config(),unknown=True),dict(self.config(),version=True)]
         for field,value in (('deployment','foreign'),('revision','main'),('repository','/tmp/../other'),('repository','/opt/another-deployment'),
-                            ('source_repository','https://user:secret@github.com/redhat-et/enmaas-mini.git'),('known_hosts','/tmp/%u'),('population_count',True),('population_count',0),('population_count',10001),('external_database','yes'),('workstation_cidr','0.0.0.0/0'),
+                            ('source_repository','https://user:secret@github.com/redhat-et/single-server-ai-gw.git'),('known_hosts','/tmp/%u'),('population_count',True),('population_count',0),('population_count',10001),('external_database','yes'),('workstation_cidr','0.0.0.0/0'),
                             ('workstation_cidr',123),('hosts',{}),('issuer_name','https://issuer.example')):
             bad.append(dict(self.config(),**{field:value}))
         for field,value in (('ssh','user@host'),('private_ip','203.0.113.2'),('private_ip',123)):

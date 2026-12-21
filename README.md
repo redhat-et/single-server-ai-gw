@@ -1,7 +1,7 @@
 # Single Server AI Gateway
 
 [![Documentation](https://img.shields.io/badge/docs-enmaas--docs-blue)](https://redhat-et.github.io/enmaas-docs/)
-[![Deploy documentation](https://github.com/redhat-et/enmaas-mini/actions/workflows/pages.yml/badge.svg)](https://github.com/redhat-et/enmaas-mini/actions/workflows/pages.yml)
+[![Deploy documentation](https://github.com/redhat-et/single-server-ai-gw/actions/workflows/pages.yml/badge.svg)](https://github.com/redhat-et/single-server-ai-gw/actions/workflows/pages.yml)
 
 Single Server AI Gateway is an experimental model-gateway project focused on
 [Praxis](https://github.com/praxis-proxy/praxis), PriceTag, and the supporting
@@ -24,8 +24,8 @@ deployment components needed to run them on a small RHEL footprint.
 The deployment and usage guides live in
 **[redhat-et/enmaas-docs](https://redhat-et.github.io/enmaas-docs/)**:
 
-- [Deploy EnMaaS](https://redhat-et.github.io/enmaas-docs/deploy/) — OpenShift/Helm, RHEL/Podman, AWS test host
-- [Use EnMaaS](https://redhat-et.github.io/enmaas-docs/use/quickstart/) — keys, API, models, limits, CLI
+- [Deploy Single Server AI Gateway](https://redhat-et.github.io/enmaas-docs/deploy/) — OpenShift/Helm, RHEL/Podman, AWS test host
+- [Use Single Server AI Gateway](https://redhat-et.github.io/enmaas-docs/use/quickstart/) — keys, API, models, limits, CLI
 - [Client setup](https://redhat-et.github.io/enmaas-docs/clients/) — OpenCode, Codex CLI, Claude Code, Goose, Pi
 - [Guides](https://redhat-et.github.io/enmaas-docs/quickstarts/architecture-walkthrough/) — all-in-one gateway, remote gateway, PriceTag, vLLM, bootc
 - [Operate](https://redhat-et.github.io/enmaas-docs/operate/users-budgets/) — users, budgets, upgrades, troubleshooting

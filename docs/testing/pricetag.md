@@ -54,7 +54,7 @@ see the [quickstart architecture](https://github.com/redhat-et/enmaas-docs/blob/
 Only TCP 8443 is published publicly. The MaaS API binds to a host loopback
 port for SSH administration and trusts identity headers from any peer that can
 reach it — host loopback and every container attached to `pricetag-private`.
-The Go EnMaaS-profile image does not enforce source CIDRs itself, so the
+The Go Single Server AI Gateway-profile image does not enforce source CIDRs itself, so the
 private network topology is the trust boundary: startup assigns the three
 application containers fixed `/32` addresses on `pricetag-private` (PostgreSQL
 joins dynamically) and excludes unrelated containers from the
@@ -116,7 +116,7 @@ ledger and backups; define and test a retention policy before long-lived use.
 ## Current implementation dependencies
 
 - The pinned MaaS image is `quay.io/redhat-et/enmaas-api` from the
-  [public Go source](https://github.com/redhat-et/maas-api). The EnMaaS profile
+  [public Go source](https://github.com/redhat-et/maas-api). The Single Server AI Gateway profile
   runs cluster-free and applies embedded schema migrations before serving.
   Startup verifies schema/index validity and owner-scoped bulk revocation. Published
   images are described in [image options](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/images.md).

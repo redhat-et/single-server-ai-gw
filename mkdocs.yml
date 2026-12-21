@@ -1,9 +1,9 @@
-site_name: enMAAS Mini
+site_name: Single Server AI Gateway
 site_description: >-
   Experimental Praxis and PriceTag model-gateway deployment guides.
-site_url: https://redhat-et.github.io/enmaas-mini/
-repo_url: https://github.com/redhat-et/enmaas-mini
-repo_name: redhat-et/enmaas-mini
+site_url: https://redhat-et.github.io/single-server-ai-gw/
+repo_url: https://github.com/redhat-et/single-server-ai-gw
+repo_name: redhat-et/single-server-ai-gw
 edit_uri: edit/main/
 copyright: Experimental demonstration, not a production-ready platform.
 
@@ -127,5 +127,5 @@ extra:
   generator: false
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/redhat-et/enmaas-mini
-      name: enMAAS Mini on GitHub
+      link: https://github.com/redhat-et/single-server-ai-gw
+      name: Single Server AI Gateway on GitHub

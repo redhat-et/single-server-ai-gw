@@ -50,7 +50,7 @@ def configure(root, authorization_test=False):
                                    'userinfo.token.claim': 'true'}}]}]})
     realm = json.loads((root/'realm.json').read_text())
     realm['clients'].append({
-        'clientId': 'enmaas-mini', 'secret': credentials['gateway_oidc'],
+        'clientId': 'single-server-ai-gw', 'secret': credentials['gateway_oidc'],
         'publicClient': False, 'standardFlowEnabled': True,
         'directAccessGrantsEnabled': False,
         'redirectUris': ['https://localhost:28443/oauth/callback'],

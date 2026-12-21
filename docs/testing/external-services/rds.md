@@ -97,7 +97,7 @@ From the **AWS administrator workstation**, set `RDS_HOST` and `RDS_SECRET_ARN` 
 ```sh
 set +x
 set -o pipefail
-REMOTE_REPO=/home/ec2-user/enmaas-mini
+REMOTE_REPO=/home/ec2-user/single-server-ai-gw
 printf -v BOOTSTRAP_COMMAND '%q ' sudo python3 \
   "$REMOTE_REPO/tests/external-services/rds-bootstrap.py" \
   --host "$RDS_HOST" --ca-file /home/ec2-user/rds-ca.pem

@@ -1,7 +1,7 @@
 # EnMaaS-opps image and configuration parity
 
 EnMaaS-opps (`redhat-et/EnMaaS-opps`) is the operations repository for the
-production EnMaaS platform: OpenShift templates, per-environment parameters,
+production Single Server AI Gateway platform: OpenShift templates, per-environment parameters,
 secrets and ConfigMaps for the same service set this repository deploys on a
 single RHEL host. This page tracks the effort to converge this deployment onto
 the images and configuration EnMaaS-opps runs in production ("gold standard"),
@@ -43,16 +43,16 @@ trusted from any peer on `pricetag-private`, so the private network topology
 is the trust boundary (the previous Go image enforced `MAAS_TRUSTED_PROXY_CIDRS`
 explicitly).
 
-Metering is the remaining holdout: the EnMaaS build comes from the upstream
+Metering is the remaining holdout: the Single Server AI Gateway build comes from the upstream
 source, which assumes Kubernetes (CRD catalog, ConfigMap pipeline config,
 partner/session admin flows), while this repository's pin is a **standalone
 fork** carrying a small patch set:
 
-| Component | EnMaaS image source | Standalone fork | Fork-only patches |
+| Component | Single Server AI Gateway image source | Standalone fork | Fork-only patches |
 | --- | --- | --- | --- |
 | Metering | `redhat-et/pricetag-metering` (upstream main has no standalone layer as of 2026-11-12) | `Ladas/pricetag-metering` branch `feat/latest-upstream-standalone` | `/api/v1/management/*` (users, budgets, prices, keys), `GATEWAY_MODELS_FILE`, `MANAGEMENT_API_SECRET`/`MANAGEMENT_PUBLIC_ORIGIN`, `USER_DASHBOARDS_ENABLED` |
 
-### Metering qualification against the EnMaaS tenant image
+### Metering qualification against the Single Server AI Gateway tenant image
 
 The tenant metering image
 (`enmaas-tenant/metering-service@sha256:4c2d485a…`, upstream rev `c0b2deac`,
@@ -73,7 +73,7 @@ What is missing, confirmed against the running image:
 - `/api/v1/management/{users,budgets,prices,keys,…}` → 404. The installer's
   bootstrap (sample users, USD budgets) and the `manage` CLI depend on these.
 - Partner `/api/v1/users` exists (covers user creation and per-user keys via
-  `USER_MANAGEMENT_API_SECRET`) but no enmaas-mini equivalent is configured.
+  `USER_MANAGEMENT_API_SECRET`) but no single-server-ai-gw equivalent is configured.
 - Per-user USD budgets have **no HTTP surface at all** in upstream — the
   storage functions (`UpsertQuotaOverride`) exist, but only the fork's
   management layer calls them. Upstream meters with a global token quota plus
@@ -84,7 +84,7 @@ What is missing, confirmed against the running image:
 ### Path to convergence
 
 Upstream the standalone patch sets (the forks exist specifically to carry
-them), then switch the pins once EnMaaS builds include them:
+them), then switch the pins once Single Server AI Gateway builds include them:
 
 1. Metering: **done** — the fork consolidated its standalone layer into a
    single commit that rebases cleanly onto current main; it is offered as
@@ -94,7 +94,7 @@ them), then switch the pins once EnMaaS builds include them:
    source directly from `redhat-et/pricetag-metering` (the
    `standalone-management` branch carries the pull request); once it
    merges, follow `main`, let the image workflow publish, pin the
-   digest, and the EnMaaS tenant digest follows on Konflux's next build
+   digest, and the Single Server AI Gateway tenant digest follows on Konflux's next build
    cycle.
 2. MaaS: **done** — `redhat-et/enmaas-api` publishes a standalone image
    (`quay.io/redhat-et/enmaas-api@sha256:fb8e02ab…`, rev `aea9c56`); this
@@ -110,18 +110,18 @@ additive (new handlers and env flags) rather than divergent.
 
 ### Repository lineage
 
-The EnMaaS project's repositories in `github.com/redhat-et` (verified
+The Single Server AI Gateway project's repositories in `github.com/redhat-et` (verified
 2026-11-12), with the external origins and standalone forks:
 
 | Repository | Role |
 | --- | --- |
 | `redhat-et/praxis-ai` | AI gateway (GitHub fork of `praxis-proxy/ai`); builds `quay.io/modden/praxis-ai` via its own `publish-quay.yaml`, and Konflux builds the `enmaas-tenant/praxis-ai` image from its internal mirror |
 | `redhat-et/pricetag-metering` | Metering service and dashboard; Konflux builds `enmaas-tenant/metering-service` from its internal mirror (no container workflow in the public repo) |
-| `redhat-et/maas-api` | **New (2026-11-05): dedicated public repo for the standalone maas-api used by EnMaaS** — extracted from the `maas-api/` subtree of `opendatahub-io/models-as-a-service` with history preserved, based on `yossiovadia/models-as-a-service:feat/standalone-api-key-mode`; adds the `MAAS_DEPLOYMENT_PROFILE=enmaas` profile (with `MAAS_SUBSCRIPTION_MODE=standalone`), hermetic vendored builds and a `Dockerfile.konflux`. No CI workflow or published image yet. |
+| `redhat-et/maas-api` | **New (2026-11-05): dedicated public repo for the standalone maas-api used by Single Server AI Gateway** — extracted from the `maas-api/` subtree of `opendatahub-io/models-as-a-service` with history preserved, based on `yossiovadia/models-as-a-service:feat/standalone-api-key-mode`; adds the `MAAS_DEPLOYMENT_PROFILE=enmaas` profile (with `MAAS_SUBSCRIPTION_MODE=standalone`), hermetic vendored builds and a `Dockerfile.konflux`. No CI workflow or published image yet. |
 | `redhat-et/enmaas-platform` | Services monorepo: `apps/enmaas-policy` (stateless authorization and QoS policy service for praxis; publishes `quay.io/modden/enmaas-policy`), with `apps/enmaas-api` planned as a `git subtree` import from `redhat-et/enmaas-api` |
 | `redhat-et/enmaas-api` | Key-validation API service deployed in AppSRE (GitHub fork of `redhat-et/turnstile`); publishes `quay.io/redhat-et/enmaas-api`, this repo's maas pin since 2026-11-26 |
 | `redhat-et/EnMaaS-opps` | Deployment and operations repository (the gold standard) |
-| `redhat-et/enmaas-mini` | This repository — the single-host standalone deployment |
+| `redhat-et/single-server-ai-gw` | This repository — the single-host standalone deployment |
 | `redhat-et/pricetag` | PriceTag enterprise control-plane deployment and operations home (OpenShift) |
 | `redhat-et/secure-single-server` | Sibling single-server project (OpenCode/OpenClaw harness); the origin of the `secure-single-server-*` Quay image namespace this repository's CI publishes into |
 
@@ -155,7 +155,7 @@ app-interface saas file, as EnMaaS-opps documents). This repository's own
 image workflow is the second direct lever: it already builds standalone
 images from pinned fork revisions and can be repointed at new sources.
 
-Notes for the metering port: the EnMaaS images' revision labels (for example
+Notes for the metering port: the Single Server AI Gateway images' revision labels (for example
 `c0b2deac` for metering, `d7ef08ce` for praxis, `c4ab05a` for maas-api) are
 internal CI merge commits that do not exist in the public repositories — the
 images build from an internal mirror of these lines, so merged code reaches

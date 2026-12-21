@@ -36,7 +36,7 @@ jobs:
   refresh:
     if: >-
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-      github.repository == 'redhat-et/enmaas-mini' && github.ref == 'refs/heads/main'
+      github.repository == 'redhat-et/single-server-ai-gw' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

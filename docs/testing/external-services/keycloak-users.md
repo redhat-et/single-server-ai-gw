@@ -280,7 +280,7 @@ the verified SSH settings from [issuer setup](keycloak-rhel.md):
   set -o pipefail
   ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
     -o "UserKnownHostsFile=$KNOWN_HOSTS" "$KEYCLOAK_RHEL_HOST" \
-    'cd ~/enmaas-mini && sudo -n python3 tests/external-services/keycloak-password.py --population /root/enmaas-test-users --index 2 --stdout' | pbcopy
+    'cd ~/single-server-ai-gw && sudo -n python3 tests/external-services/keycloak-password.py --population /root/enmaas-test-users --index 2 --stdout' | pbcopy
 )
 ```
 

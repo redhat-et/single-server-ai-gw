@@ -505,7 +505,7 @@ def main():
     (args.directory / 'm2m-secret').write_text(m2m_secret + '\n')
     maas_url = (maas_url if external_database else
                 f'postgres://maas:{maas_password}@pricetag-db:5432/maas?sslmode=disable')
-    # The explicit EnMaaS profile skips Kubernetes clients and runs embedded
+    # The explicit Single Server AI Gateway profile skips Kubernetes clients and runs embedded
     # schema migrations before serving. Private-network peers and host loopback
     # remain privileged: identity headers are trusted, not mutually authenticated.
     # MAAS_ADMIN_USERS must match Metering's administrative key-service identity;

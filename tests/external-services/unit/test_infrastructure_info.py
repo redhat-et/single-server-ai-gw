@@ -137,12 +137,12 @@ class Summary(unittest.TestCase):
             for rule in info.peers.peer_rules(hosts,'private'):
                 role=rule['target'];groups[states[role]['SecurityGroupId']]['IpPermissions'].append(rule['permission'])
             options=dict(issuer_name='identity.example.com',known_hosts='/tmp/known-hosts',
-                         tls_directory='/tmp/tls',revision='a'*40,source_repository='https://github.com/redhat-et/enmaas-mini.git',external_database=False)
+                         tls_directory='/tmp/tls',revision='a'*40,source_repository='https://github.com/redhat-et/single-server-ai-gw.git',external_database=False)
             with patch.object(info.journals,'inspect',return_value=record):
                 result=info.service_configuration(m,root,aws,**options)
             self.assertEqual(result['workstation_cidr'],'192.0.2.1/32')
             self.assertEqual(result['ssh_key'],m['ssh_key_path'])
-            self.assertEqual(result['repository'],'/opt/enmaas-mini/'+m['id'])
+            self.assertEqual(result['repository'],'/opt/single-server-ai-gw/'+m['id'])
             self.assertEqual(result['hosts']['gateway'],{'ssh':'ec2-user@198.51.100.1','private_ip':'10.42.0.1'})
             self.assertNotIn('secret',json.dumps(result).lower())
             # Both an absent peer grant and incompatible workstation rules stop handoff.
@@ -214,7 +214,7 @@ class Summary(unittest.TestCase):
             base=[info.__file__,'--manifest',str(manifest),'--journal',str(root)]
             flags=['--service-config',str(output),'--issuer-name','identity.example.com',
                    '--known-hosts','/tmp/hosts','--tls-directory','/tmp/tls','--revision','a'*40,
-                   '--source-repository','https://github.com/redhat-et/enmaas-mini.git','--external-database']
+                   '--source-repository','https://github.com/redhat-et/single-server-ai-gw.git','--external-database']
             config={'reviewed':'fixture'}
             with patch('sys.argv',base+flags),patch.object(info,'service_configuration',return_value=config) as prepare, \
                  patch.object(info.peers.vm,'Aws') as client,contextlib.redirect_stdout(io.StringIO()) as out:

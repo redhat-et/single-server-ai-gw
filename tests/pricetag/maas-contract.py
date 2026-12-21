@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Qualify a MaaS EnMaaS-profile image with disposable PostgreSQL and synthetic keys."""
+"""Qualify a MaaS Single Server AI Gateway-profile image with disposable PostgreSQL and synthetic keys."""
 import argparse
 import json
 import os

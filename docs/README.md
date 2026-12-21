@@ -1,11 +1,11 @@
-# enMAAS Mini operator documentation
+# Single Server AI Gateway operator documentation
 
-This site publishes the Mini repository's **operator and test runbooks**. The
+This site publishes the Single Server AI Gateway repository's **operator and test runbooks**. The
 deployment and usage guides for users are maintained in
 [enmaas-docs](https://redhat-et.github.io/enmaas-docs/):
 
 - [Choose a deployment](https://redhat-et.github.io/enmaas-docs/deploy/)
-- [Use EnMaaS](https://redhat-et.github.io/enmaas-docs/use/quickstart/)
+- [Use Single Server AI Gateway](https://redhat-et.github.io/enmaas-docs/use/quickstart/)
 - [Client setup](https://redhat-et.github.io/enmaas-docs/clients/)
 - [Guides](https://redhat-et.github.io/enmaas-docs/quickstarts/architecture-walkthrough/)
 - [Operate](https://redhat-et.github.io/enmaas-docs/operate/users-budgets/)

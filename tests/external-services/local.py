@@ -71,7 +71,7 @@ def configure(root, certificates=True, authorization_test=False):
     credentials=json.loads((root/'credentials.json').read_text())
     write(root, 'gateway-oidc.json', {
         'issuer_url': 'https://localhost:18443/realms/enmaas-lab',
-        'client_id': 'enmaas-mini', 'client_secret': credentials['gateway_oidc'],
+        'client_id': 'single-server-ai-gw', 'client_secret': credentials['gateway_oidc'],
         'ca_file': str((root/'ca.pem').resolve())})
     write(root, 'db-password', credentials['db'])
     write(root, 'keycloak.conf', f'''db=postgres

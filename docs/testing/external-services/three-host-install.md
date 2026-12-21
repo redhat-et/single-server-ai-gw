@@ -49,8 +49,8 @@ deployment = 'em-lab-' + secrets.token_hex(6)
 config = {
     'version': 1, 'deployment': deployment,
     'revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
-    'source_repository': 'https://github.com/redhat-et/enmaas-mini.git',
-    'repository': '/opt/enmaas-mini/' + deployment,
+    'source_repository': 'https://github.com/redhat-et/single-server-ai-gw.git',
+    'repository': '/opt/single-server-ai-gw/' + deployment,
     'ssh_key': os.environ['SSH_KEY'], 'known_hosts': os.environ['KNOWN_HOSTS'],
     'tls_directory': str(root / 'tls'), 'issuer_name': os.environ['ISSUER_NAME'],
     'workstation_cidr': os.environ['WORKSTATION_CIDR'],
@@ -66,7 +66,7 @@ PY
 ```
 
 For a reviewed fork, change `source_repository` to its public GitHub
-`enmaas-mini.git` URL. The selected SHA must be published there. For external
+`single-server-ai-gw.git` URL. The selected SHA must be published there. For external
 databases, first follow [external PostgreSQL](https://github.com/redhat-et/enmaas-docs/blob/main/docs/quickstarts/remote-gateway-pricetag/external-database.md)
 to place the protected URL and CA files on the gateway, then set
 `external_database` to `true`. This coordinator does not create databases.

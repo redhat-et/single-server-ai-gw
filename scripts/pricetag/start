@@ -135,7 +135,7 @@ fi
 require_command flock
 exec 8>/run/pricetag-start.lock
 flock -n 8 || die 'another PriceTag start is running'
-# The Go EnMaaS profile applies its embedded migrations before serving.
+# The Go Single Server AI Gateway profile applies its embedded migrations before serving.
 # A failed readiness check leaves the service running for diagnosis; never
 # kill a live index build automatically.
 maas_state="$(as_service systemctl --user show pricetag-maas.service --property=ActiveState --value)" ||

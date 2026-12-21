@@ -1,6 +1,6 @@
-# EnMaaS vs enmaas-mini: architecture comparison and production-readiness
+# Single Server AI Gateway vs single-server-ai-gw: architecture comparison and production-readiness
 
-> Status: draft architecture comparison to decide the production-grade single-SKU EnMaaS. Updated per 2026-11-17 DP decisions from Daniele Zonca.
+> Status: draft architecture comparison to decide the production-grade single-SKU Single Server AI Gateway. Updated per 2026-11-17 DP decisions from Daniele Zonca.
 >
 > Layout note (2026-12-08): the paths cited below, such as `docs/quickstarts/...`
 > and `bootc/README.md`, are the citations recorded when this analysis was
@@ -11,7 +11,7 @@
 
 ## Summary
 
-Existing EnMaaS (`EnMaaS-opps`, internal) runs in OpenShift as two namespaces (`enmaas`, `enmaas-monitoring`) with redundant deployments, ingress routes, cert-manager, managed databases, and full observability. `enmaas-mini` (`periwinkle`) collapses the same request path into one RHEL host with rootless Podman Quadlets and a bundled PostgreSQL container, shippable as a bootc VM appliance. The dependency reduction is real and is the correct direction. The remaining gap is that mini replaces many replicas with one of each and calls that a deployment — a topology change, not just a footprint change — and silently moves every availability, durability, and observability property into the "later" bucket. This document maps the building blocks, their requirements, and what production grade must mean before we lock the SKU.
+Existing Single Server AI Gateway (`EnMaaS-opps`, internal) runs in OpenShift as two namespaces (`enmaas`, `enmaas-monitoring`) with redundant deployments, ingress routes, cert-manager, managed databases, and full observability. `single-server-ai-gw` (`periwinkle`) collapses the same request path into one RHEL host with rootless Podman Quadlets and a bundled PostgreSQL container, shippable as a bootc VM appliance. The dependency reduction is real and is the correct direction. The remaining gap is that mini replaces many replicas with one of each and calls that a deployment — a topology change, not just a footprint change — and silently moves every availability, durability, and observability property into the "later" bucket. This document maps the building blocks, their requirements, and what production grade must mean before we lock the SKU.
 
 Locked for DP per review: RHEL delivery is an **image SKU** (not RPM/COPR), OpenShift delivery is a **Helm chart** (not an operator), the database must be a Red Hat Hardened `postgresql-17` or `postgresql-18` image, the UI must move to Patternfly, and a distributable CLI binary (`enmaas-cli` / `praxis-cli`, litellm-style) is a required deliverable.
 
@@ -19,7 +19,7 @@ Locked for DP per review: RHEL delivery is an **image SKU** (not RPM/COPR), Open
 
 ## 1. Building blocks
 
-### 1.1. Existing EnMaaS (production reference)
+### 1.1. Existing Single Server AI Gateway (production reference)
 
 **Namespaces:** `enmaas` and `enmaas-monitoring` rendered from `EnMaaS-opps/base/projects/` via `oc process --param-file clusters/<env>/params/enmaas.params` (`make render`, `make diff`).
 
@@ -61,7 +61,7 @@ Detailed responsibilities:
 | **Observability** | Metrics, logs, alerts, dashboards | `enmaas-monitoring/` 14 templates, Prometheus/Alertmanager/Grafana, oauth proxies, `05-scrape-rbac.yaml` for `prometheus.io/scrape` annotations, RDS exporter (via `pricetag`), Grafana dashboards for performance/SRE/RDS, synthetics and `sop/` runbooks |
 | **Ops** | Rendering, smoke tests, drift control | `Makefile` `render`/`diff`, `rendered/` committed for SRE, `make smoke` mints a key via metering API, probes GLM/Claude/OpenAI, revokes key; `docs/sop/` for health checks, provider latency, RDS cutover |
 
-### 1.2. enmaas-mini (periwinkle, current plan)
+### 1.2. single-server-ai-gw (periwinkle, current plan)
 
 One RHEL host, no cluster:
 
@@ -100,7 +100,7 @@ One RHEL host, no cluster:
 
 ```mermaid
 flowchart TB
-    subgraph Current["Current EnMaaS (existing)"]
+    subgraph Current["Current Single Server AI Gateway (existing)"]
         R[Router + 28 Routes<br/>cert-manager + LE]
         PA[Praxis A - 4 pods]
         PB[Praxis B - 4 pods]
@@ -117,7 +117,7 @@ flowchart TB
         MON -. monitors .-> PA & EA & MS
     end
 
-    subgraph Mini["enmaas-mini (single host)"]
+    subgraph Mini["single-server-ai-gw (single host)"]
         P[Praxis - 1 container<br/>:8443]
         A[maas-api - 1]
         M[metering - 1]
@@ -133,7 +133,7 @@ flowchart TB
 
 ## 2. Deployment requirements and dependencies
 
-| Dimension | Current EnMaaS | mini today | Change |
+| Dimension | Current Single Server AI Gateway | mini today | Change |
 |-----------|----------------|------------|--------|
 | **Platform** | OpenShift / ROSA, `oc`, Router, cert-manager operator, CNPG or RDS access, `make render` | RHEL 9.6 x86_64 bootc-managed host, `podman`, `systemd`, `bootc`; DP confirmed: **image SKU** (no RPM/COPR) for RHEL and **Helm chart** (`odh-gitops`-style; `litellm` Helm precedent) for OpenShift | Removes cluster control plane; moves burden to host; operator is not the plan |
 | **Compute** | Dedicated cluster nodes, Praxis `2CPU/4Gi` per pod × 8, similar for API/metering/exporters | 8 vCPU / 32 GiB / 150 GiB tested (`docs/quickstarts/remote-gateway-pricetag/README.md:15`); no GPU unless vLLM | ~80% smaller footprint |
@@ -190,7 +190,7 @@ Production grade is a contract across eight dimensions. A plausible v1 target is
 | 5 | **UI** | **Locked** | Migrate to Patternfly |
 | 6 | **HA boundary** | Open | Single node with optional external DB vs. deferred multi-node. Drives the entire data tier |
 | 7 | **TLS** | Open | Private CA only, customer-provided cert, or ACME/Let's Encrypt. Production usually needs a real cert story |
-| 8 | **Identity** | Open | Local MaaS keys only vs. OIDC/SSO. Existing EnMaaS is OIDC-capable; mini has no IdP |
+| 8 | **Identity** | Open | Local MaaS keys only vs. OIDC/SSO. Existing Single Server AI Gateway is OIDC-capable; mini has no IdP |
 | 9 | **Observability** | Open | Bundle a minimal Prometheus/Grafana/Alertmanager or export to customer monitoring. Bundling closes the largest production gap |
 | 10 | **Upgrade model** | Open | In-place `bootc switch`, blue/green VM, or package update. Current repo is fresh-host only |
 | 11 | **Scale target** | Open | Users, rps, tokens/day, DB size. Without targets, performance and scale are untestable |
@@ -224,10 +224,10 @@ Images are `linux/amd64` (`docs/quickstarts/remote-gateway-pricetag/images.md:38
 
 ### Naming
 
-`enmaas-mini` / "mini-enmaas" implies a toy. For a production SKU, prefer **EnMaaS Server**, **EnMaaS Appliance**, or **EnMaaS Single Server** — the codebase already uses the latter (`docs/testing/pricetag.md:1`). `EnMaaS Edge` works only if the positioning is edge.
+`single-server-ai-gw` / "mini-enmaas" implies a toy. For a production SKU, prefer **Single Server AI Gateway Server**, **Single Server AI Gateway Appliance**, or **Single Server AI Gateway Single Server** — the codebase already uses the latter (`docs/testing/pricetag.md:1`). `Single Server AI Gateway Edge` works only if the positioning is edge.
 
 ---
 
-> **Interactive companion:** [EnMaaS Mini flow visualizer](../architecture/enmaas-mini-flow.html) — the same Praxis filter chain on one RHEL host, with hardened Postgres and the DP-locked SKU. Compare with Noy's [EnMaaS (ROSA) flow](https://noyitz.github.io/ai-gateway-docs/enmaas-flow.html).
+> **Interactive companion:** [Single Server AI Gateway Mini flow visualizer](../architecture/single-server-ai-gw-flow.html) — the same Praxis filter chain on one RHEL host, with hardened Postgres and the DP-locked SKU. Compare with Noy's [Single Server AI Gateway (ROSA) flow](https://noyitz.github.io/ai-gateway-docs/enmaas-flow.html).
 
 *Sources: `EnMaaS-opps/README.md`, `clusters/prod/params/enmaas.params`, `base/projects/enmaas/*.template.yaml`, `rendered/prod/enmaas.yaml`, periwinkle `bootc/README.md`, `docs/quickstarts/*`, `docs/testing/pricetag.md`, `maas-api/README.md`, `docs/quickstarts/remote-gateway-pricetag/images.md`; DP decisions: 2026-11-17 feedback (Daniele Zonca) — image SKU for RHEL, Helm for OpenShift, hardened postgres `catalog.redhat.com:rhel10/postgresql-17`|`18`, Patternfly UI, `enmaas-cli`/`praxis-cli` litellm-style, `BerriAI/litellm` proxy and `odh-gitops` Helm as precedents.*

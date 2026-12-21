@@ -229,7 +229,7 @@ def main():
             praxis_trust = [*mount_options(DEPLOY, 'gateway'),
                             '-e', 'SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt',
                             '-e', 'SSL_CERT_DIR=/etc/pricetag-maas-ca']
-        # The Go EnMaaS profile migrates the database before serving.
+        # The Go Single Server AI Gateway profile migrates the database before serving.
         maas = start('maas', images[1], private, '--read-only', '--user', '1001:1001',
                     '-p', '127.0.0.1:18086:8080', '--env-file', DEPLOY / 'maas.env', *maas_mounts)
         run([sys.executable, ROOT / 'scripts/pricetag/maas-ready.py'])

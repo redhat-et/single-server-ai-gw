@@ -63,7 +63,7 @@ class StageTests(unittest.TestCase):
             }
         finally:
             shutil.rmtree(destination)
-        self.assertNotIn("docs/architecture/enmaas-mini-flow.html", staged)
+        self.assertNotIn("docs/architecture/single-server-ai-gw-flow.html", staged)
 
 
 if __name__ == "__main__":

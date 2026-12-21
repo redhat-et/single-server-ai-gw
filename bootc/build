@@ -8,7 +8,7 @@ if [[ "${1:-}" == --help || "$#" -lt 1 || "$#" -gt 2 ]]; then
 Usage: bootc/build praxis|vllm-cpu|vllm-gpu [IMAGE_PREFIX]
 Run on an x86_64 Linux Podman builder, normally with sudo.
 RHEL_BOOTC_IMAGE must be a reviewed registry.redhat.io/rhel9/rhel-bootc@sha256:... reference.
-IMAGE_PREFIX defaults to localhost/enmaas-mini.
+IMAGE_PREFIX defaults to localhost/single-server-ai-gw.
 On an AWS PAYG RHEL builder set AWS_RHUI_REGION (for example us-east-1).
 Set RHSM_ORG_ID and RHSM_ACTIVATION_KEY on a non-RHUI builder to register the
 ephemeral build with a Red Hat activation key. Secrets are mounted only for the
@@ -27,7 +27,7 @@ direct_bootc=0
 case "${target}" in
   praxis|vllm-cpu|vllm-gpu) direct_bootc=1 ;;
 esac
-prefix="${2:-localhost/enmaas-mini}"
+prefix="${2:-localhost/single-server-ai-gw}"
 [[ "${prefix}" =~ ^[a-z0-9][a-z0-9./:_-]*$ ]] || die 'invalid image prefix'
 [[ "$(podman info --format '{{.Host.OS}}/{{.Host.Arch}}')" == linux/amd64 ]] ||
   die 'an x86_64 Linux Podman builder is required'
